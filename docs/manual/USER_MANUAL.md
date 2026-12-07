@@ -1,0 +1,485 @@
+# MicrotubuleWidget User Manual
+
+**Status:** Draft v0.1 · **Date:** 2026-12-07
+
+> **This manual describes the planned v1.0.** It is written ahead of the
+> implementation, from the requirements in [PLAN.md](../PLAN.md), so that
+> users and the facility can review the workflow before it is built. Commands,
+> defaults, and screens may change; each will be checked against the
+> software before release (WP8). Requirement IDs are given in brackets.
+
+## Contents
+
+1. [Introduction](#1-introduction)
+2. [Installation](#2-installation)
+3. [Preparing and acquiring images](#3-preparing-and-acquiring-images)
+4. [The napari GUI](#4-the-napari-gui)
+5. [Microtubule profiles](#5-microtubule-profiles)
+6. [The command line](#6-the-command-line)
+7. [Understanding the results](#7-understanding-the-results)
+8. [Comparing modalities and instruments](#8-comparing-modalities-and-instruments)
+9. [Tracking over time](#9-tracking-over-time)
+10. [Reports and exports](#10-reports-and-exports)
+11. [Unattended runs](#11-unattended-runs)
+12. [Records, review, and approval (GLP)](#12-records-review-and-approval-glp)
+13. [Python API](#13-python-api)
+14. [Troubleshooting](#14-troubleshooting)
+15. [Reference](#15-reference)
+
+---
+
+## 1. Introduction
+
+MicrotubuleWidget measures how sharply a microscope images **microtubules
+in fixed BPAE cells**, as a check of resolution on a real biological sample.
+It is the companion of **PSFWidget**, which measures the PSF on beads. Both
+run in napari, share instrument profiles, look alike, and keep the same kind
+of results database and records.
+
+Use it to:
+
+- check the resolution of a confocal or super-resolution configuration on
+  cells, session after session;
+- see what Airyscan, NSPARC, or Live-SR gains over confocal on the **same
+  microtubules**;
+- compare instruments on the same slide;
+- see whether the cell result agrees with the bead PSF.
+
+### 1.1 The workflow
+
+```
+acquire (SOP) → open in napari or drop in a watch folder → choose tubulin channel
+ → segment → select single, unsaturated, isolated microtubules → measure widths
+ → compare with theory, with beads, and with the paired image
+ → record in the database → report → review and approve → track over time
+```
+
+### 1.2 Words used in this manual
+
+| Word | Meaning |
+|---|---|
+| **Field** | One 3D image (one series of a file). |
+| **Session** | One analysed field, recorded in the database. |
+| **Pair** | A confocal and an SR image of the same field. |
+| **Segment** | A piece of a microtubule between crossings or ends. |
+| **Station** | A point along a segment where a cross-section is measured (every 100 nm). |
+| **Width** | Full width at half maximum (FWHM) of a Gaussian fitted to a cross-section, in nm. Lateral = in the focal plane, across the microtubule; axial = along z. |
+| **Improvement factor** | Confocal width ÷ SR width, from matched segments of a pair. |
+| **Predicted width** | The width expected from the theoretical PSF and the labelled-microtubule model. |
+| **Bead-predicted width** | The width expected from the bead PSF that PSFWidget measured on the same configuration. |
+| **Configuration** | Instrument → objective → channel → modality → SR mode → processing preset. Results are tracked per configuration. |
+| **Profile** | A TOML file describing the sample, channels, processing, settings, and limits, referring to a PSFWidget instrument profile. |
+
+## 2. Installation
+
+MicrotubuleWidget needs Python 3.12 or newer and installs PSFWidget with it.
+
+```bash
+python -m pip install "microtubulewidget[napari] @ git+https://github.com/CU-IBIF/MicrotubuleWidget.git"
+mtwidget selftest
+```
+
+If PSFWidget is already installed, the same environment is used; the
+self-test fails with a clear message if the installed PSFWidget version is
+not compatible [NFR-13]. PSFWidget's [install guide](https://github.com/CU-IBIF/PSFWidget/blob/main/docs/manual/INSTALL.md)
+applies otherwise unchanged (Windows, macOS, Linux; scheduled tasks).
+
+## 3. Preparing and acquiring images
+
+Follow the [acquisition SOP](ACQUISITION_SOP.md). In short:
+
+- BPAE slide; measure the **BODIPY FL tubulin** channel (488 nm).
+- **No saturation** in the tubulin channel; keep the raw SR data.
+- Nyquist sampling: confocal ≤ 60 nm pixels, SR ≤ 40 nm; z step ≤ 150 / 120 nm.
+- Flat peripheral cell regions with single, separated microtubules.
+- Image each field in confocal **and** SR mode without moving the stage.
+- Fixed settings and processing per configuration.
+
+## 4. The napari GUI
+
+Start `napari` and open *Plugins → MicrotubuleWidget*. There are four
+widgets: **Microtubule analysis**, **Modality comparison**, **Microtubule
+tracking**, and **Microtubule profile editor**. *File → Open Sample →
+MicrotubuleWidget* opens a synthetic field with known widths for practice
+[UI-06].
+
+### 4.1 Microtubule analysis [UI-01]
+
+**Load.** Drag a file onto napari or use *Browse*. A file with several
+series shows the series dialog (as in PSFWidget) [IMP-02]. Choose a
+**profile**; without one, every required value must come from the file or be
+typed in.
+
+**Channels.** The tubulin channel is chosen from the profile's role, else
+from the emission wavelength (500–540 nm) or the name [IMP-03]. Check it in
+the *Channels* box; optionally pick the DAPI channel for the nucleus mask.
+
+**Metadata and processing.** The table lists voxel size, NA, refractive
+indices, wavelengths, pinhole, modality, SR mode, and **processing** (e.g.
+"Airyscan 3D, strength 4.5" or "NSPARC + Richardson-Lucy 20 it."). Values you
+change are shown in **bold orange**; missing required values in *italic
+red*. The *Origin* column says whether a value came from the file, the
+profile, or you [IMP-05, IMP-06]. For processed SR data, set *Raw file* to
+the unprocessed acquisition so saturation is judged on it [IMP-07].
+
+**Settings.** The defaults come from the profile. The most used:
+
+| Setting | Default | Effect |
+|---|---|---|
+| Threshold | auto | Ridge response threshold for segmentation; lower finds more, fainter filaments |
+| Min. length | 1.0 µm | Shortest segment measured |
+| Isolation | 3 × expected width | Minimum distance to the next filament |
+| Max. tilt | 10° | Steeper segments are rejected |
+| Bundle factor | 1.6 | Segments brighter than this × the median are treated as bundles |
+| Exclude nucleus | on (if DAPI chosen) | Ignores filaments over the nucleus |
+
+**Analyse.** Click *Analyse*. Progress is shown; napari stays responsive
+[UI-05]. Layers appear:
+
+- `segments: accepted` (green) and `segments: rejected` (red; hover to see the
+  reason), in 2D and 3D;
+- `junctions` (small yellow points);
+- `masks` (nucleus, user regions; hidden by default).
+
+**Review.** Click a segment to see, in the *Segment* panel: its stations, an
+example lateral and axial cross-section with the fit, the aligned average
+profile, its width ± SE, SNR, and integrated intensity. Select segments and
+press *Exclude…* or *Include…* (reason and your name required); summaries and
+status are recomputed [SEG-12]. Draw a shape on the `user regions` layer to
+exclude an area [SEG-11].
+
+**Results.** The *Results* tab shows counts by rejection reason, lateral and
+axial field widths (mean, 95% CI, median, IQR), the width histograms,
+measured/predicted and measured/bead-predicted ratios, spec checks, and the
+status.
+
+**Record, report, approve.** *Record* writes the session to the database;
+*Report* writes HTML/PDF/CSV/XLSX to the configured folder; *Approve…*
+signs the report (section 12).
+
+### 4.2 Modality comparison [UI-02]
+
+1. Load the confocal image and the SR image (or a file containing both as
+   series). If the folder holds candidate partners, the widget proposes the
+   pair by stage position and time [CMP-01]; confirm or change it.
+2. *Analyse pair*: both images are analysed (or existing analyses reused),
+   registered, and segments matched [CMP-02, CMP-03].
+3. View: side by side with linked cameras, or as an overlay (confocal
+   magenta, SR green); matched segments share a colour; the registration
+   shift and residual are shown.
+4. The *Ratios* plot shows each matched segment's confocal width against its
+   SR width, with the line of equal width and the median improvement factor.
+   Click a point to highlight the segment in both images.
+5. *Results*: improvement factor lateral and axial with 95% CI, number of
+   matched segments, paired test, bleaching check, predicted improvement.
+6. *Record* and *Report* write the pair results and the pair report.
+
+### 4.3 Microtubule tracking [UI-03]
+
+As PSFWidget's tracking widget: configurations (and pairs) with their latest
+status; a Levey-Jennings chart per metric with hover details; exclusions and
+re-inclusions with a reason; events (service, slide change, processing
+change) with optional new limits; chart export.
+
+### 4.4 Microtubule profile editor [UI-04]
+
+Forms for the sample, channel roles, processing presets, settings, modality
+pairs, spec limits, and tracking; the referenced PSFWidget profile is shown
+read-only (edit it with PSFWidget's editor). Only a valid profile can be
+saved.
+
+## 5. Microtubule profiles
+
+A microtubule profile refers to a PSFWidget instrument profile, which
+supplies the instrument, objectives, channels, and optics; the microtubule
+profile adds what is specific to cells [IMP-09]. Paths are relative to the
+profile file. Example (LSM 980 with Airyscan; see
+[`examples/profiles/`](../../examples/profiles/)):
+
+```toml
+[profile]
+id = "lsm980-mt"
+psf_profile = "../../PSFWidget/examples/profiles/lsm980.toml"   # PSFWidget instrument profile
+
+[sample]
+product = "FluoCells prepared slide #2"   # BPAE: DAPI, Texas Red-X phalloidin, anti-tubulin + BODIPY FL
+lot = "TBD"
+slide_id = "BPAE-01"
+mountant_ri = 1.46                        # used for the predicted axial width
+tube_inner_nm = 12.5                      # labelled-microtubule model (METHOD.md §2)
+tube_outer_nm = 30.0
+
+[roles]                                              # PSFWidget channel ids
+tubulin = { channel = "green", emission_nm = 515 }   # BODIPY FL (488 nm)
+nucleus = { channel = "blue" }                       # DAPI, optional
+actin = { channel = "orange", emission_nm = 615 }    # Texas Red-X phalloidin, optional, not measured
+
+[[processing]]
+id = "airyscan-3d-auto"
+match = { enhancement = "Airyscan" }
+description = "Airyscan processing, 3D, auto strength"
+raw_required = true      # saturation judged on the unprocessed CZI
+
+[[processing]]
+id = "confocal-raw"
+match = { enhancement = "none" }
+
+[[pair]]
+id = "confocal-vs-airyscan"
+reference = { modality = "confocal", processing = "confocal-raw", pinhole_airy = 1.0 }
+enhanced  = { enhancement = "Airyscan", processing = "airyscan-3d-auto" }
+max_stage_distance_um = 5
+max_time_min = 15
+
+[analysis]
+min_length_um = 1.0
+isolation_factor = 3.0
+max_tilt_deg = 10
+bundle_factor = 1.6
+exclude_nucleus = true
+min_segments = 15
+
+[spec]   # facility-defined; none shipped
+# lateral_width_nm_max = 260         # confocal
+# improvement_lateral_min = 1.3      # pair
+# ratio_lateral_max = 1.3            # measured / predicted
+
+[tracking]
+baseline_sessions = 20
+```
+
+## 6. The command line
+
+The command is `mtwidget`; its sub-commands, options, and exit codes mirror
+`psfwidget` [AUT-01].
+
+```bash
+# What is in a file: series, channels, roles, processing
+mtwidget info cells_airyscan.czi --profile lsm980-mt.toml
+
+# Analyse one field, record it, and write reports
+mtwidget analyze cells_airyscan.czi --profile lsm980-mt.toml \
+    --raw cells_airyscan_raw.czi --db mt.sqlite --out results/ --report html,pdf --xlsx
+
+# Analyse a pair
+mtwidget pair cells_confocal.czi cells_airyscan.czi --profile lsm980-mt.toml \
+    --db mt.sqlite --out results/ --report html,pdf
+
+# Compare all configurations measured in a period (CMP-06)
+mtwidget compare --db mt.sqlite --since 2027-01-01 --until 2027-01-31 --out reports/
+
+# Use bead results from PSFWidget (read-only)
+mtwidget analyze ... --psf-db qc.sqlite
+
+# Tracking, reports, automation, records: as psfwidget
+mtwidget track status --db mt.sqlite
+mtwidget track chart --db mt.sqlite --metric lateral_width_mean --out charts/
+mtwidget report trend --db mt.sqlite --config lsm980/63x-oil-1.40/green/confocal --out reports/
+mtwidget run --config mt-qc.toml
+mtwidget approve results/2027/.../report.pdf --meaning reviewed --db mt.sqlite
+mtwidget selftest --out iqoq/
+```
+
+Common options: `--series`, `--channel`, `--set KEY=VALUE` (metadata
+override), `--setting KEY=VALUE` (analysis setting), `--operator`.
+
+## 7. Understanding the results
+
+### 7.1 Per segment
+
+| Value | Meaning |
+|---|---|
+| Length | Measured length after trimming junction zones (µm) |
+| Lateral / axial width | Median station FWHM (nm) and FWHM of the aligned average profile, each ± SE |
+| Corrected width | Width with the labelled-microtubule size removed (METHOD §2), with the method |
+| Peak, background, SNR, SBR | From the cross-sections |
+| Integrated intensity | Area of the lateral cross-section (used for the bundle test); per ms if exposure is known |
+| Tilt, depth | Inclination to the focal plane; height above the lowest filaments |
+| Fit quality | Median R², fraction of stations accepted |
+
+### 7.2 Why segments are rejected
+
+| Reason | Meaning | What to do if too many |
+|---|---|---|
+| `junction` | Near a crossing or branch | Choose peripheral regions with fewer crossings |
+| `short` | Shorter than the minimum after trimming | — |
+| `curved` | Bends too sharply | — |
+| `crowded` | Another filament too close | Choose sparser regions |
+| `saturated` | A voxel at the saturation level | **Reduce laser power, gain, or exposure** |
+| `low_snr`, `low_sbr` | Too little signal | Increase averaging or exposure (without saturating) |
+| `bundle` | Too bright for a single microtubule | — (expected in some cells) |
+| `width_outlier` | Width far from the others | Check for debris |
+| `tilted` | Not parallel to the coverslip | — |
+| `z_edge` | Focus near the first or last plane | Extend the z range |
+| `masked` | Over the nucleus, border, or an excluded region | — |
+| `poor_fit` | Cross-sections do not fit a Gaussian | Check processing artefacts (section 7.4) |
+| `manual` | Excluded by a reviewer | — |
+
+### 7.3 Field metrics
+
+- **Lateral and axial width**: length-weighted mean with 95% CI (headline),
+  median, SD, IQR of segment widths.
+- **Measured / predicted** and **measured / bead-predicted** ratios.
+- **Field dependence**: centre-to-edge width ratio; width change per µm depth.
+- **Decorrelation resolution** (if enabled): an image-based resolution in nm.
+- **Checks**: sampling (Nyquist), saturation fraction, processing artefacts.
+
+### 7.4 Processed super-resolution data
+
+Airyscan processing, NSPARC, Live-SR, and deconvolution sharpen images
+non-linearly. The width of processed data describes optics **and**
+processing, so compare only within one processing preset; the preset is part
+of the configuration. Signs of over-processing (negative values, clipping at
+zero, deep dark side lobes beside microtubules) are reported as a warning.
+
+### 7.5 Expected values
+
+For BODIPY FL at NA 1.40, ideal optics give about 180 nm laterally for
+confocal (1 AU) and about 130 nm for image-scanning modes before processing;
+real widths are usually 10–30% larger. See the table in [METHOD §3](../METHOD.md#3-predicted-widths-the-01).
+
+### 7.6 Status
+
+PASS, WARNING, FAIL, or NOT EVALUATED, as in PSFWidget. NOT EVALUATED means
+too few accepted segments (default fewer than 15 or under 20 µm in total), or
+no spec limits and no control limits yet.
+
+## 8. Comparing modalities and instruments
+
+- **Paired** (preferred): improvement factor from matched segments of the
+  same field; removes cell-to-cell differences [CMP-03, CMP-04].
+- **Unpaired**: ratio of field means from different fields, labelled
+  *unpaired*, with a wider CI [CMP-05].
+- **Bleaching check**: a drop in signal of more than 20% between the two
+  images of a pair gives a warning [CMP-07].
+- **Cross-instrument comparison**: `mtwidget compare` or the comparison
+  report puts all configurations measured on the slide in a period side by
+  side with predicted and bead-predicted widths [CMP-06].
+
+## 9. Tracking over time
+
+Identical to PSFWidget (baselines from the first 20 valid sessions; Westgard
+rules 1₂ₛ, 1₃ₛ, 2₂ₛ, R₄ₛ, 4₁ₛ, 10ₓ; events and re-baselining; exclusions
+with reasons) [TRK-03]. Two additions:
+
+- **Slide changes** are events created automatically when the slide ID
+  changes, recommending new limits [TRK-04].
+- **Signal level** is tracked as a covariate; a fall below 50% of baseline
+  warns that the slide is fading [TRK-05].
+
+## 10. Reports and exports
+
+| Report | Contents |
+|---|---|
+| Session | Metadata and processing; overview with accepted/rejected segments; counts by reason; width summaries and histograms; example cross-sections; average profiles vs predicted and bead-predicted; field dependence; checks; status; segment table sample; provenance |
+| Pair | Registered images; matched segments; ratio plot; improvement factors; bleaching check; theory |
+| Trend | Levey-Jennings charts, violations, events, summary for a configuration or pair |
+| Comparison | All configurations in a period side by side |
+
+HTML (single file) and PDF; CSV and XLSX of stations, segments, fields, and
+pairs; centrelines as CSV. Output folders follow templates such as
+`{instrument}/{yyyy}/{date}_{file_stem}_s{series}`; files are never
+overwritten [REP-01 … REP-06].
+
+## 11. Unattended runs
+
+As PSFWidget's `run` and `watch`, with one addition: in a watch folder, the
+confocal and SR images of a pair are analysed together once both have
+arrived; a lone image is analysed alone after `pair_wait` (default 2 hours)
+[AUT-02, AUT-03].
+
+```toml
+# mt-qc.toml
+[[watch]]
+folder = "D:/QC/LSM980-MT"
+profile = "profiles/lsm980-mt.toml"
+patterns = ["*.czi"]
+pair_wait = "2 hours"
+
+[database]
+path = "C:/QC/mt.sqlite"
+psf_database = "C:/QC/qc.sqlite"   # PSFWidget results, read-only
+
+[schedule]
+ingest = "every 30 minutes"
+trend = "weekly monday 07:30"
+backup = "daily 22:00"
+```
+
+## 12. Records, review, and approval (GLP)
+
+Same as PSFWidget [QA-01 … QA-07]: every record carries user, host, and UTC
+time; the database is append-only with an audit trail; reports are signed
+with `mtwidget approve` (or *Approve…* in the GUI), with the signature in
+`<report>.signature.json` and the database; `mtwidget verify` checks a
+report; `mtwidget selftest` writes an IQ/OQ record; `mtwidget report audit`
+writes the audit review report.
+
+## 13. Python API
+
+```python
+from microtubulewidget.io import read_stack
+from microtubulewidget.profiles import load_profile
+from microtubulewidget.analysis import analyze_stack, analyze_pair
+from microtubulewidget.tracking.store import ResultsDatabase
+
+profile = load_profile("lsm980-mt.toml")
+confocal = read_stack("cells_confocal.czi", profile=profile)
+airyscan = read_stack("cells_airyscan.czi", profile=profile, raw="cells_airyscan_raw.czi")
+
+field = analyze_stack(airyscan, profile=profile)
+print(field.tubulin.lateral.mean_nm, field.tubulin.lateral.ci95_nm)
+
+pair = analyze_pair(confocal, airyscan, profile=profile)
+print(pair.improvement.lateral, pair.improvement.lateral_ci95)
+
+with ResultsDatabase("mt.sqlite") as db:
+    db.record(field)
+    db.record_pair(pair)
+```
+
+## 14. Troubleshooting
+
+| Symptom | Likely cause | Remedy |
+|---|---|---|
+| "Tubulin channel not found" | No role in the profile and no channel at 500–540 nm | Set `[roles] tubulin` or choose the channel |
+| NOT EVALUATED: too few segments | Dense or crowded region, low signal, or saturation | Check rejection counts; choose peripheral regions; adjust acquisition |
+| Many `saturated` | Too much laser, gain, or exposure | Re-acquire per SOP |
+| Widths much larger than predicted | Undersampling, defocus, RI mismatch, dirty objective, wrong immersion | Check the sampling warning, bead results (PSFWidget), objective |
+| SR width ≈ confocal width | SR processing off or not saved; wrong file paired | Check processing in the metadata table and the pair |
+| Improvement factor > 2 | Strong deconvolution; over-processing warning | Check processing preset; see section 7.4 |
+| "Saturation judged on processed data" | No raw file linked | Link the raw acquisition (`--raw`) |
+| Pair not formed automatically | Stage moved, or time apart above `max_time_min` | Pair manually, or adjust the pair tolerances |
+| "Incompatible PSFWidget version" | PSFWidget upgraded or downgraded separately | Install the version range in `requirements/` |
+
+## 15. Reference
+
+### 15.1 Trackable metrics
+
+`lateral_width_mean`, `lateral_width_median`, `axial_width_mean`,
+`axial_width_median`, `lateral_width_corrected`, `ratio_lateral_predicted`,
+`ratio_axial_predicted`, `ratio_lateral_bead`, `ratio_axial_bead`,
+`segments_accepted`, `length_accepted_um`, `snr_median`, `signal_level`,
+`decorrelation_nm`, `width_centre_edge_ratio`, `width_depth_slope`; for
+pairs: `improvement_lateral`, `improvement_axial`, `matched_segments`,
+`bleaching_fraction`.
+
+### 15.2 Exit status of commands
+
+The same codes as PSFWidget (its user manual §13.1), applied to the
+matching commands:
+
+| Status | Meaning |
+|---|---|
+| 0 | success |
+| 1 | `info --strict` / `analyze` / `pair`: not ready (missing metadata); `selftest`: a check failed |
+| 2 | error (bad input, unreadable file, invalid profile or configuration, database error) |
+| 3 | `analyze` or `pair` with `--fail-on-spec`: a spec limit failed |
+| 4 | `track status --fail-on-rejection`: a latest session broke a rejection rule; `track restore-check`: the backup failed a check |
+| 5 | `run --fail-on-alert`: an alert was raised |
+| 6 | `run`: another run is in progress |
+| 7 | `verify`: no signature matches the report |
+
+### 15.3 References
+
+See [PLAN.md §10](../PLAN.md#10-references) and [METHOD.md](../METHOD.md).

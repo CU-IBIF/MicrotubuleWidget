@@ -1,0 +1,173 @@
+# MicrotubuleWidget: Measurement Method
+
+**Status:** Draft v0.1, for review · **Date:** 2026-12-07
+**Requirements:** [PLAN.md §3](PLAN.md#3-requirements) · **Verification:** [VV_PLAN.md](VV_PLAN.md)
+
+This document explains what is measured, why it estimates resolution, and
+what values to expect. It is the scientific basis for the requirements and
+will become the "metric definitions" chapter of the user manual once the
+method is implemented and verified.
+
+---
+
+## 1. What a microtubule width measures
+
+A thin straight filament lying in the focal plane is a **line object**. Its
+image, across the filament, is the microscope's **line-spread function**
+(LSF): the 3D PSF integrated along the filament direction. Measured across
+the filament in the plane of best focus, it gives a lateral width; measured
+along z through the filament, an axial width.
+
+The LSF is not the PSF profile, but for a Gaussian PSF the two have the same
+FWHM, and for real PSFs they differ by a few per cent (the LSF of an Airy
+pattern is slightly narrower at half maximum and has weaker side lobes).
+MicrotubuleWidget therefore compares the measured width with a **predicted
+width computed from the LSF**, never directly with a PSF FWHM (§3).
+
+The filament itself is not infinitely thin. The measured profile is the LSF
+convolved with the projected cross-section of the labelled microtubule (§2).
+For confocal imaging this adds only a few nanometres; for the super-resolution
+modes in scope, about 5%.
+
+## 2. The labelled microtubule
+
+| Quantity | Value | Source |
+|---|---|---|
+| Microtubule outer diameter | 25 nm | Structural data (13 protofilaments) |
+| Diameter decorated by primary + secondary IgG | ≈ 50–60 nm | Weber et al. (1978), immuno-EM |
+| Default model | Fluorophores uniform in a cylindrical shell, inner radius 12.5 nm, outer radius 30 nm | Configurable in the profile (`[sample] tube_inner_nm`, `tube_outer_nm`) |
+| FWHM of the projected default shell alone | 53 nm | Computed |
+
+The projected profile of a uniform shell (radii r₁ < r₂) at distance x from
+the axis is proportional to
+`2·(√(r₂² − x²) − √(max(r₁² − x², 0)))` for |x| < r₂.
+
+**Object-size correction (MET-08)** reports, besides the raw width, an
+estimate of the LSF width alone, by either
+
+- *quadrature*: `w_LSF ≈ √(w² − w_tube²)` with `w_tube` the FWHM of the
+  Gaussian with the shell's variance (≈ 2.355 × √((r₁² + r₂²)/4)); or
+- *model fit*: fitting a Gaussian-LSF ⊗ shell model to the aligned average
+  profile.
+
+The raw FWHM is the tracked headline metric; the corrected value is reported
+separately with its method (decision D-04).
+
+## 3. Predicted widths (THE-01)
+
+The predicted width is the FWHM of `LSF ⊗ shell`, where the LSF comes from
+PSFWidget's theoretical PSF of the channel and modality: the scalar or
+vectorial model for widefield, point-scanning, and spinning-disk confocal,
+and the image-scanning (pixel-reassignment) model for Airyscan, NSPARC, and
+Live-SR (PSFWidget THE-01, THE-08, THE-09).
+
+The table below is a first estimate for the BODIPY FL channel (excitation
+488 nm, emission 515 nm), NA 1.40, oil (n = 1.518), from PSFWidget 0.1's
+scalar model, with the LSF approximated by a Gaussian of the PSF FWHM and the
+default shell. It ignores processing (deconvolution, Airyscan processing),
+refractive-index mismatch, and aberrations, so **real measurements are
+expected to be larger**, typically by 10–30% (compare PSFWidget VAL-04's
+plausible range of 1.0–1.3 for beads). The implementation (T4.1) replaces
+the Gaussian approximation with the projected model PSF.
+
+| Configuration | PSF lateral FWHM | Predicted MT lateral width | PSF axial FWHM | Predicted MT axial width |
+|---|---|---|---|---|
+| Point-scanning confocal, 1 AU | 176 nm | 180 nm | 397 nm | 399 nm |
+| Point-scanning confocal, 0.6 AU | 149 nm | 154 nm | 363 nm | 365 nm |
+| Image scanning, 1 AU detector (Airyscan- / NSPARC-like, before processing) | 124 nm | 130 nm | 363 nm | 365 nm |
+| Spinning disk, 50 µm pinhole at 60× (≈ 1.9 AU; CSU-X1) | 179 nm | 183 nm | 455 nm | 456 nm |
+| Spinning disk with photon reassignment (Live-SR-like, before processing) | 121 nm | 127 nm | 376 nm | 378 nm |
+
+The ideal improvement factors from this table are about 1.4 laterally and
+1.0–1.2 axially; vendors' processed SR data (with deconvolution) usually
+report more (≈ 1.5–1.7 laterally). Measured improvement factors outside
+roughly 1.2–2.0 laterally should be investigated (VAL-04).
+
+*Reproduce with* `psfwidget.theory.scalar.scalar_width` and `ism_width`
+(PSFWidget, MIT), convolved numerically with the shell profile.
+
+## 4. Pipeline
+
+1. **Channels.** The tubulin channel is found by role, emission, or name
+   (IMP-03). DAPI (nucleus mask) and phalloidin are optional helpers.
+2. **Background.** A large-scale background (rolling ball or Gaussian of
+   several µm) is subtracted for segmentation only; widths are fitted to the
+   original intensities with a local offset and slope.
+3. **Ridge filter.** A multiscale 3D Hessian line filter (Sato-type), with
+   scales from about 0.5 to 1.5 × the expected lateral width, anisotropic in
+   z according to the voxel size and expected axial width.
+4. **Mask and skeleton.** Thresholding (Otsu on the ridge response by
+   default; user-adjustable), small-object removal, 3D skeletonisation.
+5. **Graph and segments.** Skeleton voxels with three or more neighbours are
+   junctions; segments run between junctions and ends. Junction zones (radius
+   2 × expected lateral width) are trimmed.
+6. **Centrelines.** A smoothing spline through each segment, refined by
+   fitting the lateral centre at each station; local focus z by a parabola
+   through the axial profile peak.
+7. **Selection** (SEG-03 … SEG-11), each with a recorded reason:
+
+   | Reason | Test (defaults) |
+   |---|---|
+   | `junction` | Within 2 × expected width of a junction or crossing |
+   | `short` | Measured length < 1.0 µm after trimming |
+   | `curved` | Curvature radius < 2 µm |
+   | `crowded` | Another filament within 3 × expected width |
+   | `saturated` | Any voxel in the measurement volume ≥ saturation level (raw image if linked) |
+   | `low_snr` / `low_sbr` | Cross-section peak SNR < 10 or SBR < 1.5 |
+   | `bundle` | Integrated cross-section intensity > 1.6 × field median of accepted segments |
+   | `width_outlier` | Width outside median ± 4·MAD |
+   | `tilted` | Inclination to the focal plane > 10° |
+   | `z_edge` | Focus within ½ axial width of the first or last plane |
+   | `masked` | In the nucleus mask, border, or a user exclusion region |
+   | `poor_fit` | Fewer than half the stations pass the fit-quality threshold |
+   | `manual` | Excluded by a reviewer |
+
+8. **Cross-sections.** Every 100 nm along the centreline, lateral profiles
+   (perpendicular to the centreline in the local focal plane, ±4 × expected
+   width, sampled at ¼ pixel by cubic spline interpolation) and axial
+   profiles; each averaged over ±150 nm along the segment.
+9. **Fits.** Gaussian + offset + linear slope (lateral) and Gaussian +
+   offset (axial), Levenberg–Marquardt with analytic Jacobians; FWHM =
+   2√(2 ln 2) σ with standard error; R² and reduced χ².
+10. **Summaries.** Segment: median station FWHM and the FWHM of the aligned
+    average profile. Field: length-weighted mean with a bootstrap 95% CI
+    (resampling segments, 2000 draws, fixed seed), SD, median, IQR.
+11. **Theory and bead link.** Predicted widths (§3) and, when a PSFWidget
+    database is configured, bead-predicted widths (THE-03).
+12. **Status.** As in PSFWidget: FAIL if a spec limit fails or a Westgard
+    rejection rule fires; WARNING for a Westgard warning, a settings change,
+    or a processing or bleaching warning; NOT EVALUATED with too few segments
+    or no limits yet.
+
+### 4.1 Pairs (CMP)
+
+The confocal and SR images are registered by 3D phase correlation on the
+tubulin channel after resampling to the SR voxel size, refined to sub-pixel
+precision; the shift and its residual are reported. Segments are matched
+when their centrelines lie within 150 nm over at least 70% of the shorter
+one; ratios use only the common part. The improvement factor is the median
+matched ratio (confocal width / SR width) with a bootstrap CI and a Wilcoxon
+signed-rank test.
+
+### 4.2 Decorrelation resolution (MET-11)
+
+For an orthogonal, segmentation-free figure, the decorrelation analysis of
+Descloux et al. (2019) is applied to the in-focus plane (maximum of the
+tubulin ridge response) and reported in nm. It responds to SNR and
+processing differently from the width, so it is reported beside it, not
+combined with it.
+
+## 5. Limits of the method
+
+- Widths are of **immunolabelled** microtubules; a different labelling (e.g.
+  directly labelled tubulin or nanobodies) changes the shell model.
+- Deconvolution and SR processing are non-linear: the width of processed data
+  is a property of optics **and** processing. Comparisons are valid within a
+  fixed processing preset.
+- The confocal width of a bundle cannot always be distinguished from a single
+  microtubule; the intensity test (SEG-09) depends on uniform labelling.
+- Axial widths assume microtubules parallel to the coverslip; tilted segments
+  are rejected, not corrected.
+- Refractive-index mismatch broadens axial widths with depth; the depth
+  dependence is reported (MET-10), and the mountant RI must be in the profile
+  for the predicted axial width to be meaningful.
