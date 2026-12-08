@@ -1,4 +1,4 @@
-# DRAFT: Yokogawa CSU-X1, spinning disk and Live-SR (planned format; see README).
+# DRAFT: Yokogawa CSU-X1, spinning disk and Live-SR (values TBD; see README).
 # The PSFWidget profile has no 405 nm channel: add one there if DAPI is acquired.
 [profile]
 id = "csu-mt"

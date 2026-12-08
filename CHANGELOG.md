@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### M1 (import and profiles)
+
+- Microtubule profiles (`microtubulewidget.profiles`, IMP-09): strict TOML
+  schema referring to a PSFWidget instrument profile; sample and tube model,
+  channel roles, processing rules, modality pairs, analysis settings, spec
+  limits, tracking; SHA-256 recorded.
+- Channel roles (IMP-03), processing state with its source and a warning for
+  unknown processing (IMP-05), raw-image links for the saturation check
+  (IMP-07), nucleus exclusion from the DAPI channel (SEG-11).
+- `mtwidget info`; `analyze` takes microtubule profiles, `--tubulin`,
+  `--nucleus`, `--actin`, `--processing`, and `--raw`; the run record holds
+  roles, processing, metadata with sources, and profile hashes.
+- napari reader (IMP-10): channels as layers named and coloured by role.
+- Only the measured channel needs complete optics metadata.
+
 ### M2 (segmentation and widths, synthetic data)
 
 - Filament segmentation: ridge filter on the focus projection, robust

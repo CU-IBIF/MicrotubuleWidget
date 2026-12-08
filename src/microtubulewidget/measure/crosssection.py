@@ -114,7 +114,7 @@ def sampling_context(
     expected_fwhm_um: tuple[float, float],
     labels: NDArray[np.int64],
     focus_index: NDArray[np.int64],
-    saturation_level: float | None,
+    saturation_level: float | NDArray[np.bool_] | None,
     settings: AnalysisSettings,
     exclude: NDArray[np.bool_] | None = None,
     mask: NDArray[np.bool_] | None = None,
@@ -132,7 +132,9 @@ def sampling_context(
     focus_index
         Plane of the projection maximum per pixel.
     saturation_level
-        Counts at or above which a voxel is saturated; ``None`` for never.
+        Counts at or above which a voxel is saturated; ``None`` for never; or
+        a boolean array ``(z, y, x)`` of saturated voxels, e.g. from the raw
+        acquisition of a processed image (IMP-07).
     settings
         Analysis settings.
     exclude
@@ -146,8 +148,17 @@ def sampling_context(
     if saturation_level is None:
         saturated = np.zeros(data.shape[1:], dtype=np.bool_)
     else:
+        voxels = (
+            np.asarray(saturation_level, dtype=np.bool_)
+            if isinstance(saturation_level, np.ndarray)
+            else data >= saturation_level
+        )
+        if voxels.shape != data.shape:
+            raise ValueError(
+                f"saturated voxels {voxels.shape} do not match the stack {data.shape}"
+            )
         saturated = ndimage.binary_dilation(
-            (data >= saturation_level).any(axis=0), structure=np.ones((3, 3), dtype=np.bool_)
+            voxels.any(axis=0), structure=np.ones((3, 3), dtype=np.bool_)
         )
     background = labels == 0
     if background.all():

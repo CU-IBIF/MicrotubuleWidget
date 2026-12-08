@@ -205,7 +205,7 @@ psf_profile = "../../PSFWidget/examples/profiles/lsm980.toml"   # PSFWidget inst
 product = "FluoCells prepared slide #2"   # BPAE: DAPI, Texas Red-X phalloidin, anti-tubulin + BODIPY FL
 lot = "TBD"
 slide_id = "BPAE-01"
-mountant_ri = 1.46                        # used for the predicted axial width
+mountant_ri = 1.46                        # sample RI for the predicted width, unless set with --set
 tube_inner_nm = 12.5                      # labelled-microtubule model (METHOD.md §2)
 tube_outer_nm = 30.0
 
@@ -236,8 +236,9 @@ min_length_um = 1.0
 isolation_factor = 3.0
 max_tilt_deg = 10
 bundle_factor = 1.6
-exclude_nucleus = true
-min_segments = 15
+exclude_nucleus = true   # reject segments over nuclei (DAPI role) [SEG-11]
+nucleus_margin_um = 1.0
+min_segments = 15        # any analysis setting; see the settings reference
 
 [spec]   # facility-defined; none shipped
 # lateral_width_nm_max = 260         # confocal
@@ -280,8 +281,48 @@ mtwidget approve results/2027/.../report.pdf --meaning reviewed --db mt.sqlite
 mtwidget selftest --out iqoq/
 ```
 
-Common options: `--series`, `--channel`, `--set KEY=VALUE` (metadata
-override), `--setting KEY=VALUE` (analysis setting), `--operator`.
+Available now (M1, M2): `info` and `analyze`. The other commands above are
+planned.
+
+Options of `info` and `analyze`:
+
+| Option | Meaning |
+|---|---|
+| `--profile FILE` | Microtubule profile (§5), or a PSFWidget instrument profile |
+| `--series`, `--timepoint`, `--tile` | Which image in the file (default 0) |
+| `--objective ID` | Objective of the instrument profile |
+| `--set KEY=VALUE` | Metadata override, as in `psfwidget` (e.g. `channel.1.emission_nm=515`); recorded as entered by the user |
+| `--tubulin N` (`--channel N`), `--nucleus N`, `--actin N` | Channel of a role, instead of the profile's roles, the emission, or the channel name [IMP-03] |
+| `--processing ID` | Processing of the image: a profile processing id, `raw`, or a description [IMP-05] |
+| `--no-hash` | Skip the SHA-256 of the files |
+
+`analyze` also takes `--raw FILE` (and `--raw-series N`): the raw acquisition
+of a processed image, on which saturation is then judged [IMP-07]. The raw
+image must have the same size in z, y, and x as the processed one.
+`--expected AXIAL,LATERAL` (µm) replaces the theoretical width,
+`--setting KEY=VALUE` changes an analysis setting on top of the profile's
+`[analysis]`, and `--out DIR` / `--overwrite` place the results.
+
+**How the tubulin channel is found.** The channel chosen with `--tubulin`;
+else the profile's `tubulin` role, matched by PSFWidget channel preset,
+index, or name; else the only channel; else the one channel whose emission
+lies in 500–540 nm; else the one channel whose name suggests tubulin
+(tubulin, BODIPY, FITC, 488, GFP). The nucleus and actin channels are found
+the same way (DAPI 420–480 nm; actin 590–640 nm) and are optional. A role's
+`emission_nm` in the profile replaces the instrument profile's, which is the
+bead dye's. `mtwidget info` shows each channel's role and how it was found.
+
+**Processing state.** `--processing` if given; else the first profile
+`[[processing]]` rule whose `match` fits the image's resolution enhancement
+(`"none"` for none) and modality; else *raw* when the metadata show no
+enhancement, and *unknown* (with a warning) when they do. When the state
+needs the raw image (`raw_required`, or unknown processing) and none is
+linked, the results say that saturation was judged on processed data.
+
+**Nuclei.** With `exclude_nucleus = true` in the profile's `[analysis]`,
+segments over the nucleus (the DAPI channel's maximum projection, Otsu
+threshold, dilated by `nucleus_margin_um`, default 1 µm) are rejected as
+`masked` [SEG-11].
 
 ## 7. Understanding the results
 

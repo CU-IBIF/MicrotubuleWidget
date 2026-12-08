@@ -1,4 +1,4 @@
-"""Command line: ``mtwidget`` (AUT-01; M2 provides ``analyze``).
+"""Command line: ``mtwidget`` (AUT-01; ``info`` and ``analyze`` so far).
 
 Files are read with PSFWidget's readers and instrument profiles, so metadata,
 profiles, and ``--set`` overrides work as in ``psfwidget``. The expected
@@ -13,28 +13,79 @@ from __future__ import annotations
 import argparse
 import sys
 from collections.abc import Sequence
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
 from microtubulewidget.__about__ import __version__
-from microtubulewidget.analysis import FieldResult, analyze_volume
+from microtubulewidget.acquisition import (
+    ChannelRoleError,
+    ChannelRoles,
+    ProcessingState,
+    analysis_problems,
+    apply_role_emission,
+    assign_roles,
+    metadata_summary,
+    processing_state,
+    raw_saturated_voxels,
+    saturation_note,
+)
+from microtubulewidget.analysis import FieldResult, analyze_volume, detector_saturation
 from microtubulewidget.compat import IncompatiblePSFWidgetError, require_compatible_psfwidget
 from microtubulewidget.export import write_outputs
+from microtubulewidget.profiles import (
+    MicrotubuleProfile,
+    MicrotubuleProfileError,
+    is_microtubule_profile,
+    load_microtubule_profile,
+)
+from microtubulewidget.segment.masks import nucleus_mask
 from microtubulewidget.settings import AnalysisSettings
-from microtubulewidget.theory import expected_width_um
+from microtubulewidget.theory import TubeModel, expected_width_um
 
 EXIT_OK = 0
 EXIT_NOT_READY = 1
 EXIT_ERROR = 2
 
-GREEN_BAND_NM = (490.0, 545.0)
-"""Emission range taken for the tubulin channel (BODIPY FL) when none is given."""
-
 
 class NotReadyError(Exception):
     """Raised when a stack lacks what the analysis needs."""
+
+
+def _add_input_options(command: argparse.ArgumentParser) -> None:
+    command.add_argument("path", help="an .nd2, .lif, .czi, .tif, or .tiff file")
+    command.add_argument("--series", type=int, default=0, help="series index (default: 0)")
+    command.add_argument("--timepoint", type=int, default=0, help="timepoint (default: 0)")
+    command.add_argument("--tile", type=int, default=0, help="mosaic tile index (default: 0)")
+    command.add_argument(
+        "--profile",
+        help="microtubule profile, or a PSFWidget instrument profile (TOML file)",
+    )
+    command.add_argument("--objective", help="id of the profile objective to use")
+    command.add_argument(
+        "--set",
+        dest="assignments",
+        action="append",
+        default=[],
+        metavar="KEY=VALUE",
+        help="override a metadata value, as in psfwidget; may be repeated",
+    )
+    command.add_argument(
+        "--tubulin",
+        "--channel",
+        dest="tubulin",
+        type=int,
+        help="tubulin channel index (default: by profile role, emission, or name)",
+    )
+    command.add_argument("--nucleus", type=int, help="nucleus (DAPI) channel index")
+    command.add_argument("--actin", type=int, help="actin (phalloidin) channel index")
+    command.add_argument(
+        "--processing",
+        help="processing of the image: a profile processing id, 'raw', or a description",
+    )
+    command.add_argument("--no-hash", action="store_true", help="skip the SHA-256 hash")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -45,6 +96,18 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     commands = parser.add_subparsers(dest="command", metavar="command")
+    info = commands.add_parser(
+        "info",
+        help="show a file's series, metadata with sources, channel roles, and processing",
+        description=(
+            "Show the series in a file and, for the chosen series, the metadata the "
+            "analysis uses with where each value came from, the channel roles, and the "
+            "processing state."
+        ),
+    )
+    _add_input_options(info)
+    info.set_defaults(run=_run_info)
+
     run = commands.add_parser(
         "analyze",
         help="segment microtubules in a file, measure widths, and write CSV results",
@@ -54,25 +117,12 @@ def build_parser() -> argparse.ArgumentParser:
             "_run.json to the output folder."
         ),
     )
-    run.add_argument("path", help="an .nd2, .lif, .czi, .tif, or .tiff file")
-    run.add_argument("--series", type=int, default=0, help="series index (default: 0)")
-    run.add_argument("--timepoint", type=int, default=0, help="timepoint index (default: 0)")
-    run.add_argument("--tile", type=int, default=0, help="mosaic tile index (default: 0)")
-    run.add_argument("--profile", help="PSFWidget instrument profile (TOML file)")
-    run.add_argument("--objective", help="id of the profile objective to use")
+    _add_input_options(run)
     run.add_argument(
-        "--set",
-        dest="assignments",
-        action="append",
-        default=[],
-        metavar="KEY=VALUE",
-        help="override a metadata value, as in psfwidget; may be repeated",
+        "--raw",
+        help="raw (unprocessed) acquisition of the same field, for the saturation check",
     )
-    run.add_argument(
-        "--channel",
-        type=int,
-        help="tubulin channel index (default: the only channel, or the green one)",
-    )
+    run.add_argument("--raw-series", type=int, default=0, help="series of the raw file")
     run.add_argument(
         "--expected",
         metavar="AXIAL,LATERAL",
@@ -88,21 +138,21 @@ def build_parser() -> argparse.ArgumentParser:
     )
     run.add_argument("--out", default=".", help="output folder (default: current folder)")
     run.add_argument("--overwrite", action="store_true", help="replace existing outputs")
-    run.add_argument("--no-hash", action="store_true", help="skip the SHA-256 hash")
     run.set_defaults(run=_run_analyze)
     return parser
 
 
-def parse_settings(assignments: Sequence[str]) -> AnalysisSettings:
-    """Build analysis settings from ``key=value`` strings.
+def parse_settings(
+    assignments: Sequence[str], base: AnalysisSettings | None = None
+) -> AnalysisSettings:
+    """Build analysis settings from ``key=value`` strings, on top of ``base``.
 
     Raises
     ------
     ValueError
         If an assignment is malformed, a key unknown, or a value invalid.
     """
-    defaults = AnalysisSettings()
-    current = defaults.to_dict()
+    current = (base or AnalysisSettings()).to_dict()
     values: dict[str, Any] = {}
     for item in assignments:
         key, sep, text = item.partition("=")
@@ -144,27 +194,9 @@ def parse_expected(text: str) -> tuple[float, float]:
     return (axial, lateral)
 
 
-def tubulin_channel(stack: Any, requested: int | None) -> int:
-    """Return the tubulin channel: the requested one, the only one, or the green one."""
-    count = stack.n_channels
-    if requested is not None:
-        if not 0 <= requested < count:
-            raise ValueError(f"channel {requested} does not exist ({count} channels)")
-        return requested
-    if count == 1:
-        return 0
-    green = [
-        index
-        for index, channel in enumerate(stack.metadata.channels)
-        if channel.emission_nm.value is not None
-        and GREEN_BAND_NM[0] <= float(channel.emission_nm.value) <= GREEN_BAND_NM[1]
-    ]
-    if len(green) == 1:
-        return green[0]
-    raise ValueError(f"cannot tell the tubulin channel among {count} channels; give --channel")
-
-
-def theoretical_expected(stack: Any, channel: int) -> tuple[float, float]:
+def theoretical_expected(
+    stack: Any, channel: int, tube: TubeModel | None = None
+) -> tuple[float, float]:
     """Return the expected width ``(axial, lateral)`` in µm from PSFWidget's theory.
 
     Raises
@@ -180,25 +212,7 @@ def theoretical_expected(stack: Any, channel: int) -> tuple[float, float]:
         raise NotReadyError(
             f"no theoretical width: {exc}; give --expected or the metadata"
         ) from exc
-    return expected_width_um(theory.axial_um, theory.lateral_um)
-
-
-def _open(args: argparse.Namespace) -> Any:
-    from psfwidget.io import parse_assignments, read_stack
-    from psfwidget.profiles import load_profile
-
-    profile = load_profile(args.profile) if args.profile else None
-    overrides = parse_assignments(args.assignments) if args.assignments else None
-    return read_stack(
-        args.path,
-        series=args.series,
-        timepoint=args.timepoint,
-        tile=args.tile,
-        profile=profile,
-        objective_id=args.objective,
-        overrides=overrides,
-        compute_hash=not args.no_hash,
-    )
+    return expected_width_um(theory.axial_um, theory.lateral_um, tube or TubeModel())
 
 
 def format_text(result: FieldResult, name: str) -> str:
@@ -223,24 +237,162 @@ def format_text(result: FieldResult, name: str) -> str:
     return "\n".join(lines)
 
 
-def _run_analyze(args: argparse.Namespace) -> int:
-    settings = parse_settings(args.settings)
-    expected = parse_expected(args.expected) if args.expected else None
-    stack = _open(args)
-    problems = list(stack.problems())
-    if problems:
-        print(f"mtwidget: {Path(args.path).name} is not ready for analysis:", file=sys.stderr)
-        for problem in problems:
-            print(f"  - {problem}", file=sys.stderr)
+@dataclass
+class OpenedField:
+    """A stack with its profile, channel roles, and processing state."""
+
+    stack: Any
+    profile: MicrotubuleProfile | None
+    instrument: Any
+    roles: ChannelRoles
+    processing: ProcessingState
+    warnings: list[str]
+
+
+def _load_profiles(path: str | None) -> tuple[MicrotubuleProfile | None, Any]:
+    if not path:
+        return None, None
+    if is_microtubule_profile(path):
+        profile = load_microtubule_profile(path)
+        return profile, profile.instrument
+    from psfwidget.profiles import load_profile
+
+    return None, load_profile(path)
+
+
+def _read(path: str, series: int, args: argparse.Namespace, instrument: Any) -> Any:
+    from psfwidget.io import parse_assignments, read_stack
+
+    overrides = parse_assignments(args.assignments) if args.assignments else None
+    return read_stack(
+        path,
+        series=series,
+        timepoint=args.timepoint,
+        tile=args.tile,
+        profile=instrument,
+        objective_id=args.objective,
+        overrides=overrides,
+        compute_hash=not args.no_hash,
+    )
+
+
+def _with_sample(stack: Any, profile: MicrotubuleProfile | None) -> Any:
+    """Take the sample (mountant) RI from the profile unless the user set one."""
+    from psfwidget.io import Sourced
+
+    ri = None if profile is None else profile.sample.mountant_ri
+    current = stack.metadata.sample_ri
+    if ri is None or (current is not None and current.source == "user"):
+        return stack
+    value = Sourced(ri, "profile", f"mountant of microtubule profile {profile.id}")  # type: ignore[union-attr]
+    return stack.with_metadata(replace(stack.metadata, sample_ri=value))
+
+
+def open_field(args: argparse.Namespace) -> OpenedField:
+    """Read a file and identify its channel roles and processing (IMP-03 … IMP-06)."""
+    profile, instrument = _load_profiles(args.profile)
+    stack = _read(args.path, args.series, args, instrument)
+    roles = assign_roles(
+        stack.metadata, profile, tubulin=args.tubulin, nucleus=args.nucleus, actin=args.actin
+    )
+    stack = stack.with_metadata(apply_role_emission(stack.metadata, roles, profile))
+    stack = _with_sample(stack, profile)
+    state, warnings = processing_state(stack.metadata, profile, args.processing)
+    return OpenedField(stack, profile, instrument, roles, state, warnings)
+
+
+def _report_not_ready(path: str, problems: list[str]) -> None:
+    print(f"mtwidget: {Path(path).name} is not ready for analysis:", file=sys.stderr)
+    for problem in problems:
+        print(f"  - {problem}", file=sys.stderr)
+    print(
+        "Run 'mtwidget info' to see the metadata, then supply the missing values "
+        "with --profile or --set.",
+        file=sys.stderr,
+    )
+
+
+def _format_item(item: Any) -> str:
+    if item is None:
+        return "—"
+    note = f"; {item['note']}" if item.get("note") else ""
+    return f"{item['value']} ({item['source']}{note})"
+
+
+def _run_info(args: argparse.Namespace) -> int:
+    from psfwidget.io import list_series
+
+    series = list_series(args.path)
+    print(f"{Path(args.path).name}: {len(series)} series")
+    for info in series:
+        sizes = " ".join(f"{k}={v}" for k, v in info.sizes.items())
+        marker = "*" if info.index == args.series else " "
+        print(f" {marker}{info.index}: {info.name or '(unnamed)'}  {sizes}  {info.dtype}")
+    opened = open_field(args)
+    summary = metadata_summary(opened.stack.metadata)
+    print(f"series {args.series}:")
+    print("  voxel (z, y, x) µm: " + ", ".join(_format_item(v) for v in summary["voxel_um"]))
+    for key in ("numerical_aperture", "immersion_ri", "modality", "resolution_enhancement"):
+        print(f"  {key}: {_format_item(summary[key])}")
+    role_of = {
+        a.index: a for a in (opened.roles.tubulin, opened.roles.nucleus, opened.roles.actin) if a
+    }
+    for channel in summary["channels"]:
+        role = role_of.get(channel["index"])
+        tag = f"  [{role.role}, by {role.source}]" if role else ""
         print(
-            "Run 'psfwidget info' to see the metadata, then supply the missing values "
-            "with --profile or --set.",
-            file=sys.stderr,
+            f"  channel {channel['index']}: name {_format_item(channel['name'])}, "
+            f"emission {_format_item(channel['emission_nm'])}, "
+            f"pinhole {_format_item(channel['pinhole_airy'])}{tag}"
         )
+    state = opened.processing
+    print(f"  processing: {state.id} ({state.source}): {state.description}")
+    for warning in opened.warnings:
+        print(f"  warning: {warning}")
+    problems = analysis_problems(list(opened.stack.problems()), opened.roles.tubulin.index)
+    if problems:
+        _report_not_ready(args.path, problems)
         return EXIT_NOT_READY
-    channel = tubulin_channel(stack, args.channel)
+    print("  ready for analysis")
+    return EXIT_OK
+
+
+def _raw_saturation(
+    args: argparse.Namespace,
+    opened: OpenedField,
+    shape: tuple[int, ...],
+    settings: AnalysisSettings,
+) -> tuple[Any, dict[str, Any]]:
+    from psfwidget.analysis import saturation_level
+
+    raw = _read(args.raw, args.raw_series, args, opened.instrument)
+    raw_roles = assign_roles(raw.metadata, opened.profile, tubulin=args.tubulin)
+    volume = np.asarray(raw.channel(raw_roles.tubulin.index))
+    level = detector_saturation(volume, settings.saturation_level, saturation_level(raw))
+    voxels = raw_saturated_voxels(volume, shape, level)
+    record = {
+        "file": Path(args.raw).name,
+        "sha256": getattr(raw.provenance, "sha256", None),
+        "series": args.raw_series,
+        "channel": raw_roles.tubulin.index,
+        "saturation_level": level,
+    }
+    return voxels, record
+
+
+def _run_analyze(args: argparse.Namespace) -> int:
+    expected = parse_expected(args.expected) if args.expected else None
+    opened = open_field(args)
+    settings = parse_settings(args.settings, opened.profile.settings if opened.profile else None)
+    stack = opened.stack
+    problems = analysis_problems(list(stack.problems()), opened.roles.tubulin.index)
+    if problems:
+        _report_not_ready(args.path, problems)
+        return EXIT_NOT_READY
+    channel = opened.roles.tubulin.index
+    tube = opened.profile.sample.tube if opened.profile else TubeModel()
     try:
-        expected = expected or theoretical_expected(stack, channel)
+        expected = expected or theoretical_expected(stack, channel, tube)
     except NotReadyError as exc:
         print(f"mtwidget: {exc}", file=sys.stderr)
         return EXIT_NOT_READY
@@ -248,14 +400,37 @@ def _run_analyze(args: argparse.Namespace) -> int:
     voxel = tuple(float(v) for v in stack.voxel_size_um)
     from psfwidget.analysis import saturation_level
 
+    raw_voxels, raw_record = (
+        _raw_saturation(args, opened, volume.shape, settings) if args.raw else (None, None)
+    )
+    exclude = None
+    if opened.profile is not None and opened.profile.exclude_nucleus:
+        if opened.roles.nucleus is None:
+            opened.warnings.append(
+                "the profile asks to exclude nuclei, but no nucleus channel was found (SEG-11)"
+            )
+        else:
+            exclude = nucleus_mask(
+                np.asarray(stack.channel(opened.roles.nucleus.index)),
+                voxel[1],
+                opened.profile.nucleus_margin_um,
+            )
     result = analyze_volume(
         volume,
         (voxel[0], voxel[1], voxel[2]),
         expected,
         settings,
+        exclude=exclude,
+        tube=tube,
         nominal_saturation=saturation_level(stack),
+        saturated_voxels=raw_voxels,
     )
+    note = saturation_note(opened.processing, raw_voxels is not None)
+    extra = [*opened.warnings, *([note] if note else [])]
+    if extra:
+        result = replace(result, warnings=(*result.warnings, *extra))
     provenance = stack.provenance
+    profile = opened.profile
     inputs = {
         "file": Path(args.path).name,
         "sha256": getattr(provenance, "sha256", None),
@@ -263,7 +438,18 @@ def _run_analyze(args: argparse.Namespace) -> int:
         "timepoint": args.timepoint,
         "tile": args.tile,
         "channel": channel,
+        "roles": opened.roles.as_dict(),
+        "processing": opened.processing.as_dict(),
+        "raw": raw_record,
         "expected_source": "user" if args.expected else "theory",
+        "profile": None if profile is None else {"id": profile.id, "sha256": profile.sha256},
+        "instrument_profile": None
+        if opened.instrument is None
+        else {
+            "id": opened.instrument.instrument_id,
+            "sha256": getattr(opened.instrument, "sha256", None),
+        },
+        "metadata": metadata_summary(stack.metadata),
     }
     stem = f"{Path(args.path).stem}_s{args.series}_c{channel}"
     written = write_outputs(result, args.out, stem, inputs=inputs, overwrite=args.overwrite)
@@ -290,8 +476,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         FileExistsError,
         FileNotFoundError,
         IncompatiblePSFWidgetError,
+        ChannelRoleError,
         IndexError,
         InvalidMetadataError,
+        MicrotubuleProfileError,
         ProfileError,
         UnsupportedFileError,
         ValueError,

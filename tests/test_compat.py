@@ -57,11 +57,17 @@ USED_NOW = {
     "psfwidget.analysis": ["inferred_saturation", "saturation_level"],
     "psfwidget.io": [
         "read_stack",
+        "list_series",
         "parse_assignments",
+        "ImageStack",
+        "AcquisitionMetadata",
+        "ChannelMetadata",
+        "Sourced",
+        "Modality",
         "InvalidMetadataError",
         "UnsupportedFileError",
     ],
-    "psfwidget.profiles": ["load_profile", "ProfileError"],
+    "psfwidget.profiles": ["load_profile", "InstrumentProfile", "ChannelPreset", "ProfileError"],
 }
 """docs/PSFWIDGET_API.md, "Used now"."""
 
@@ -80,3 +86,8 @@ def test_psfwidget_public_api_used_is_present() -> None:
             assert hasattr(module, name), f"{module_name}.{name} is gone"
     width = psfwidget.theory.scalar_width("confocal", 488.0, 515.0, 1.4, 1.518, 1.0)
     assert 0.15 < width.lateral_um < 0.20  # METHOD.md §3: 176 nm
+    from psfwidget.io import ImageStack
+    from psfwidget.profiles import ChannelPreset
+
+    assert callable(ImageStack.with_metadata)
+    assert callable(ChannelPreset.matches)

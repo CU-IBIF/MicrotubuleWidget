@@ -1,6 +1,6 @@
 # MicrotubuleWidget: Status and Outstanding Items
 
-**Date:** 2026-12-08 · **Milestone:** M0 (foundation) done except reference data and plan approval; M2 (segmentation and widths) on synthetic data done
+**Date:** 2026-12-08 · **Milestone:** M0 done except reference data and plan approval; M2 done on synthetic data; M1 (import and profiles) done except the parts that need reference files
 **Plan:** [PLAN.md](PLAN.md) §5–6 · **V&V:** [VV_PLAN.md](VV_PLAN.md)
 
 ## 1. M0 tasks
@@ -47,14 +47,33 @@ first look at real data waits for T0.3.
 Known limitation: a crossing filament that merges into a segment's end as
 a T is sometimes not seen (about 3% of crossing segments in the study).
 
-## 4. Test summary
+## 4. M1 (import and profiles)
 
-150 tests, 97.9% coverage (branch) of the package; the full suite takes
-about 3 minutes. Requirement-tagged tests now cover SEG-01 … SEG-11,
-SEG-13, SEG-14, MET-01 … MET-09, NFR-01, NFR-02, NFR-04, NFR-11, NFR-13,
-REP-04 and AUT-01.
+| Task | Status | Notes |
+|---|---|---|
+| T1.1 Channel roles [IMP-03] | **Done** | `microtubulewidget.acquisition`: user choice, profile roles (PSFWidget preset, index, or name), emission window (tubulin 500–540 nm), channel name; nucleus and actin optional. The profile's role emission (cell dye) replaces the bead dye's |
+| T1.2 Processing metadata [IMP-05] | **Partly done** | Processing state from the user, the profile's `[[processing]]` rules, or the metadata, with its source; unknown processing on an enhanced image warns. **Not done:** reading vendor processing parameters (Airyscan strength and 2D/3D, NSPARC, Live-SR, deconvolution records) from CZI/ND2, which needs the reference files to see where they are stored |
+| T1.3 Raw links [IMP-07], hashes [IMP-08] | **Done (synthetic)** | `analyze --raw`: saturation judged on the raw image's detector counts; both files' SHA-256 recorded. A note in the results when saturation was judged on processed data. The raw image must match the processed one voxel for voxel; whether Airyscan, NSPARC, and Live-SR raw files do is checked on the reference set |
+| T1.4 Microtubule profiles [IMP-09] | **Done** | `microtubulewidget.profiles`: strict TOML schema referring to a PSFWidget instrument profile; sample and tube model, roles, processing, pairs, analysis settings, spec limits, tracking. Profile and instrument-profile SHA-256 in the run record (QA-03). The three example profiles validate |
+| T1.5 napari reader [IMP-10] | **Done** | Channels as image layers, named and coloured by role, scaled to the voxel size; loading into the analysis widget follows with the widget (M5). **Tiled analysis [IMP-11]:** not started (Should) |
+| Command line | **Done** | `mtwidget info` (series, metadata with sources, roles, processing, readiness) and `analyze` with `--profile`, `--tubulin`/`--nucleus`/`--actin`, `--processing`, `--raw` |
+| Nucleus exclusion [SEG-11] | **Done** | From the DAPI channel when the profile sets `exclude_nucleus` |
 
-## 5. Outstanding and waiting on whom
+**M1 exit** ("all formats and processing states load with correct metadata
+and origins on the reference set; profiles validate"): profiles validate;
+the reference-set part waits for T0.3.
+
+Readiness: PSFWidget's `problems()` asks for the optics of every channel; only
+the measured channel's are now required (`analysis_problems`), as a nucleus
+channel without an emission wavelength need not block the analysis.
+
+## 5. Test summary
+
+194 tests, 97% coverage (branch) of the package; the full suite takes about
+2–3 minutes. Requirement-tagged tests now also cover IMP-01, IMP-03,
+IMP-05 … IMP-10, SEG-11 (nucleus) and QA-03 (profile hashes).
+
+## 6. Outstanding and waiting on whom
 
 | Item | Waiting on |
 |---|---|
@@ -62,10 +81,10 @@ REP-04 and AUT-01.
 | Answers to PLAN §8 (slide, objectives, SR processing, Live-SR software, limits) | Facility manager |
 | Approval of PLAN, METHOD, VV_PLAN | Project lead + facility manager |
 | Upstream PSFWidget requests (read-only database; series dialog) | PSFWidget maintainers |
-| Nucleus (DAPI) channel in synthetic fields, for SEG-11 tests | Developer, with M2 |
+| Where CZI/ND2 files store SR processing parameters (T1.2), and whether raw and processed files match voxel for voxel (T1.3) | Reference files (T0.3) |
 
-## 6. Next
+## 7. Next
 
-M1 (import, channel roles, profiles) needs the reference files for its
-golden fixtures; the profile schema can start now. Then M3 (theory and bead
-link) on the M2 results.
+M3 (predicted widths and the PSFWidget bead link) on the M1 and M2 results.
+When the reference files arrive: M1 golden fixtures per format, vendor
+processing metadata, raw-link checks, and the first look at real data.

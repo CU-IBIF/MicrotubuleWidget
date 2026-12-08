@@ -15,6 +15,15 @@ with distribution under MIT; GPL and AGPL dependencies are not adopted.
 | `scikit-image` | BSD-3-Clause | Hessian ridge filters, skeletonisation (SEG-01, SEG-02) |
 | `packaging` | Apache-2.0 / BSD-2-Clause | Version check of PSFWidget (NFR-13) |
 
+## Optional dependencies
+
+| Extra | Package | Licence | Why |
+|---|---|---|---|
+| `napari` | `napari[pyside6]` | BSD-3-Clause (napari); LGPL-3.0 (PySide6, Qt) | napari plugin (IMP-10), as in PSFWidget. PySide6 is LGPL: used as an unmodified, dynamically linked library installed by the user, which LGPL permits with MIT code; not bundled |
+
+The `napari` extra is not installed in CI's licence check; it is the same
+stack PSFWidget audits for its own plugin.
+
 `scikit-image` brings `networkx` (BSD-3), `pillow` (MIT-CMU), `imageio`
 (BSD-2), `lazy-loader` (BSD-3), and `tifffile` (BSD-3). PSFWidget brings its
 format readers (`nd2`, `czifile`, `liffile`, `tifffile`: BSD).
