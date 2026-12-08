@@ -50,6 +50,10 @@ estimate of the LSF width alone, by either
 - *model fit*: fitting a Gaussian-LSF ⊗ shell model to the aligned average
   profile.
 
+For line-spread widths of 100 nm or more the quadrature estimate is within
+0.6% of the exact model (0.05% at 176 nm; 1.3% at 80 nm), checked in
+`tests/test_tube.py`.
+
 The raw FWHM is the tracked headline metric; the corrected value is reported
 separately with its method (decision D-04).
 
@@ -90,45 +94,81 @@ roughly 1.2–2.0 laterally should be investigated (VAL-04).
 
 1. **Channels.** The tubulin channel is found by role, emission, or name
    (IMP-03). DAPI (nucleus mask) and phalloidin are optional helpers.
-2. **Background.** A large-scale background (rolling ball or Gaussian of
-   several µm) is subtracted for segmentation only; widths are fitted to the
-   original intensities with a local offset and slope.
-3. **Ridge filter.** A multiscale 3D Hessian line filter (Sato-type), with
-   scales from about 0.5 to 1.5 × the expected lateral width, anisotropic in
-   z according to the voxel size and expected axial width.
-4. **Mask and skeleton.** Thresholding (Otsu on the ridge response by
-   default; user-adjustable), small-object removal, 3D skeletonisation.
-5. **Graph and segments.** Skeleton voxels with three or more neighbours are
-   junctions; segments run between junctions and ends. Junction zones (radius
-   2 × expected lateral width) are trimmed.
-6. **Centrelines.** A smoothing spline through each segment, refined by
-   fitting the lateral centre at each station; local focus z by a parabola
-   through the axial profile peak.
-7. **Selection** (SEG-03 … SEG-11), each with a recorded reason:
+2. **Projection and background.** For segmentation only, the stack is
+   smoothed lightly (half the expected PSF σ per axis) and projected to its
+   maximum along z, which also gives each pixel's focus plane. A Gaussian
+   background (σ 2 µm) is subtracted from the projection. Widths are always
+   fitted to the original 3D intensities with a local offset and slope.
+   *Why 2D:* the test sample is a flat lamella with filaments at a single
+   focus (tilted ones are rejected, SEG-10), and the axial extent of the PSF
+   (0.3–0.9 µm) merges filaments a few hundred nm apart in z into one ridge
+   in 3D just as in projection; a 2D graph is faster and simpler to verify.
+   The 3D information enters through the per-station focus and axial fits.
+3. **Ridge filter.** A 2D Hessian line filter (largest negative eigenvalue,
+   scale-normalised) at 0.75 and 1.0 × the expected lateral σ; small scales
+   keep parallel filaments one width apart separate.
+4. **Mask and skeleton.** Threshold at median + 4 × robust SD of the ridge
+   response (user-adjustable or absolute), keeping only pixels that reach a
+   quarter of the local ridge maximum within one width (so a bright filament
+   does not swallow its dim neighbour); saturated pixels are added to the
+   mask so saturated filaments are found and rejected for that reason; small
+   objects are removed; 2D skeletonisation.
+5. **Graph and segments.** Skeleton pixels with crossing number ≥ 3 are
+   junctions. End spurs up to the trim length are pruned; pruned stubs longer
+   than the expected width are kept as markers of other filaments' ends.
+   Junction zones (radius 2 × expected width) are removed from segments; the
+   zone pixels are labelled with the branch they lie on, so the isolation
+   test sees a crossing filament but not the segment's own line.
+6. **Centrelines.** A smoothing spline through each segment's pixels. Because
+   the skeleton steps, its tangent can be off by tens of degrees; the
+   stations are therefore measured once, a new spline is fitted through the
+   sub-pixel centres of all fitted stations (extended by half a window at
+   each end), and the stations are measured again. Curvature is taken as the
+   smallest turning radius from chords ±0.25 µm long.
+7. **Selection** (SEG-03 … SEG-11), each with a recorded reason, tested in
+   this order (the first that applies is recorded):
 
    | Reason | Test (defaults) |
    |---|---|
-   | `junction` | Within 2 × expected width of a junction or crossing |
-   | `short` | Measured length < 1.0 µm after trimming |
-   | `curved` | Curvature radius < 2 µm |
-   | `crowded` | Another filament within 3 × expected width |
-   | `saturated` | Any voxel in the measurement volume ≥ saturation level (raw image if linked) |
-   | `low_snr` / `low_sbr` | Cross-section peak SNR < 10 or SBR < 1.5 |
-   | `bundle` | Integrated cross-section intensity > 1.6 × field median of accepted segments |
-   | `width_outlier` | Width outside median ± 4·MAD |
-   | `tilted` | Inclination to the focal plane > 10° |
+   | `saturated` | Any voxel ≥ saturation level in a usable station's measurement volume (raw image if linked) |
+   | `short` | Length < 1.0 µm after junction trimming, or too few measurable stations |
+   | `curved` | Turning radius < 2 µm |
    | `z_edge` | Focus within ½ axial width of the first or last plane |
-   | `masked` | In the nucleus mask, border, or a user exclusion region |
-   | `poor_fit` | Fewer than half the stations pass the fit-quality threshold |
+   | `tilted` | Inclination to the focal plane > 10°, from the focus of all fitted stations |
+   | `poor_fit` | Fewer than half the usable stations pass the fit-quality threshold (R² ≥ 0.8, relative SE ≤ 25%) |
+   | `crowded` / `masked` | Usable length < 1.0 µm once crowded stations (below) and stations in the nucleus mask, border or a user exclusion region are dropped; the more common cause is recorded |
+   | `low_snr` / `low_sbr` | Cross-section peak SNR < 10 or SBR < 1.5 (background less camera offset) |
+   | `bundle` | Integrated cross-section intensity > 1.6 × field median of otherwise accepted segments |
+   | `width_outlier` | Segment width beyond 4 × robust SD (at least 2%) of the field median |
    | `manual` | Excluded by a reviewer |
 
-8. **Cross-sections.** Every 100 nm along the centreline, lateral profiles
-   (perpendicular to the centreline in the local focal plane, ±4 × expected
-   width, sampled at ¼ pixel by cubic spline interpolation) and axial
-   profiles; each averaged over ±150 nm along the segment.
+   **Junctions and isolation (SEG-03, SEG-06), per station.** A station is
+   *crowded* if, within 3 × expected width of the piece of centreline it
+   averages (outside the profile core), there is a pixel of another segment,
+   a junction or stub, a pixel of its own skeleton more than one width from
+   its own centreline (the same filament looping back), or mask without
+   skeleton more than one width from any skeleton (a dim filament that was
+   not traced). Stations whose integrated intensity exceeds 1.6 × the segment
+   median, or whose width lies beyond 4 × robust SD (at least 2%) of the
+   segment median, are treated as crowded too: they sit where another
+   filament touches. Crowded and masked stations are still fitted, and used
+   for the centreline and tilt, but not for the width. If the remaining
+   (usable) stations cover less than the minimum length, the segment is
+   rejected for the most common station failure.
+8. **Cross-sections.** Every 100 nm along the centreline. Lateral profiles
+   use the actual pixel centres in a rectangle ±4 × expected width along the
+   normal and ±150 nm along the segment, each plotted at its distance from
+   the centreline; only the z direction is interpolated (cubic B-spline) to
+   the local focus. Pooling pixel centres avoids the interpolation broadening
+   of narrow profiles (up to 1.4% with cubic interpolation in-plane). Axial
+   profiles are the mean of those pixels per plane. Order: axial fit (focus),
+   lateral fit at that focus, axial fit again at the refined centre.
 9. **Fits.** Gaussian + offset + linear slope (lateral) and Gaussian +
    offset (axial), Levenberg–Marquardt with analytic Jacobians; FWHM =
-   2√(2 ln 2) σ with standard error; R² and reduced χ².
+   2√(2 ln 2) σ with standard error; R² and reduced χ². Segment width: the
+   median of its usable stations' FWHM (with a median standard error); also
+   the FWHM of a single fit to all usable stations' points (aligned
+   profile).
 10. **Summaries.** Segment: median station FWHM and the FWHM of the aligned
     average profile. Field: length-weighted mean with a bootstrap 95% CI
     (resampling segments, 2000 draws, fixed seed), SD, median, IQR.

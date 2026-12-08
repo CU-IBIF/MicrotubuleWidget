@@ -1,0 +1,82 @@
+"""Tests for the PSFWidget compatibility check (NFR-13)."""
+
+from __future__ import annotations
+
+from importlib import metadata
+
+import pytest
+
+from microtubulewidget import compat
+
+
+@pytest.mark.req("NFR-13")
+def test_installed_psfwidget_is_supported() -> None:
+    status = compat.check_psfwidget()
+    assert status.installed == metadata.version("psfwidget")
+    assert status.compatible, status.message
+    assert compat.require_compatible_psfwidget() == status.installed
+
+
+@pytest.mark.req("NFR-13")
+@pytest.mark.parametrize(
+    ("version", "ok"),
+    [
+        ("0.0.1.dev72+g44e368997", True),
+        ("0.0.1.dev90", True),
+        ("0.1.0", True),
+        ("0.1.5", True),
+        ("0.0.1.dev10", False),  # older than the pinned commit
+        ("0.2.0", False),  # next minor release, not yet tested
+        ("1.0.0", False),
+        ("not a version", False),
+    ],
+)
+def test_version_range(version: str, ok: bool) -> None:
+    status = compat.check_psfwidget(version)
+    assert status.compatible is ok
+    if not ok:
+        with pytest.raises(compat.IncompatiblePSFWidgetError):
+            compat.require_compatible_psfwidget(version)
+
+
+@pytest.mark.req("NFR-13")
+def test_missing_psfwidget_is_reported(monkeypatch: pytest.MonkeyPatch) -> None:
+    def missing(name: str) -> str:
+        raise metadata.PackageNotFoundError(name)
+
+    monkeypatch.setattr("importlib.metadata.version", missing)
+    status = compat.check_psfwidget()
+    assert not status.compatible
+    assert status.installed is None
+    assert "not installed" in status.message
+
+
+USED_NOW = {
+    "psfwidget.theory": ["scalar_width"],
+    "psfwidget.theory.model": ["channel_theory", "TheoryUnavailableError"],
+    "psfwidget.analysis": ["inferred_saturation", "saturation_level"],
+    "psfwidget.io": [
+        "read_stack",
+        "parse_assignments",
+        "InvalidMetadataError",
+        "UnsupportedFileError",
+    ],
+    "psfwidget.profiles": ["load_profile", "ProfileError"],
+}
+"""docs/PSFWIDGET_API.md, "Used now"."""
+
+
+@pytest.mark.req("NFR-13")
+def test_psfwidget_public_api_used_is_present() -> None:
+    """Every PSFWidget name MicrotubuleWidget uses exists and is public."""
+    import importlib
+
+    import psfwidget.theory
+
+    for module_name, names in USED_NOW.items():
+        module = importlib.import_module(module_name)
+        for name in names:
+            assert not name.startswith("_")
+            assert hasattr(module, name), f"{module_name}.{name} is gone"
+    width = psfwidget.theory.scalar_width("confocal", 488.0, 515.0, 1.4, 1.518, 1.0)
+    assert 0.15 < width.lateral_um < 0.20  # METHOD.md §3: 176 nm

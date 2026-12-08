@@ -2,6 +2,7 @@
 
 **Status:** Draft v0.1, for review
 **Date:** 2026-12-07
+**Current status:** [STATUS.md](STATUS.md)
 **Companion documents:** [V&V Plan](VV_PLAN.md) · [Measurement method](METHOD.md) · [User manual (draft)](manual/USER_MANUAL.md) · [Acquisition SOP](manual/ACQUISITION_SOP.md) · [Traceability matrix](traceability.csv)
 **Sister project:** [PSFWidget](https://github.com/CU-IBIF/PSFWidget) (bead-based PSF QC)
 
@@ -160,8 +161,8 @@ only the integration is re-verified.
 
 | ID | Requirement | Pri | Needs |
 |---|---|---|---|
-| SEG-01 | The system shall enhance filaments with a multiscale Hessian ridge filter in 3D (scales set from the theoretical PSF of the channel) after background subtraction, and threshold it to a filament mask (automatic threshold, user-adjustable). | M | UN-01 |
-| SEG-02 | The system shall skeletonise the mask, build a filament graph, split it into **segments** between junctions and end points, and fit a smooth sub-voxel 3D centreline to each segment. | M | UN-01 |
+| SEG-01 | The system shall enhance filaments with a multiscale Hessian ridge filter (scales set from the theoretical PSF of the channel) after background subtraction, and threshold it to a filament mask (automatic threshold, user-adjustable). The filter may work on the focus projection of the stack (METHOD §4, step 2). | M | UN-01 |
+| SEG-02 | The system shall skeletonise the mask, build a filament graph, split it into **segments** between junctions and end points, and fit a smooth sub-pixel centreline to each segment, with the local focus z at each station. | M | UN-01 |
 | SEG-03 | The system shall reject segment parts within a configurable distance (default 2× expected lateral FWHM) of any **junction or crossing**, and segments that end in such zones shorter than the minimum length. | M | UN-04 |
 | SEG-04 | The system shall reject segments shorter than a minimum length (default 1.0 µm after trimming). | M | UN-04 |
 | SEG-05 | The system shall reject segments whose curvature radius falls below a minimum (default 2 µm) anywhere along the measured part. | M | UN-04 |
@@ -335,8 +336,9 @@ space; segment summaries always kept), `metrics`, `pairs`, `pair_matches`,
 `events`, `exclusions`, `approvals`, `audit_log`, `schema_version`. Every
 table except `schema_version` is append-only by trigger.
 
-**Use of PSFWidget.** Only names in PSFWidget's public API (its `__all__`)
-are used. Anything MicrotubuleWidget needs that is private in PSFWidget is
+**Use of PSFWidget.** Only PSFWidget's public API is used: the modules listed
+in its `tools/build_api_docs.py` (its API reference), names without a leading
+underscore. The names used are listed in [PSFWIDGET_API.md](PSFWIDGET_API.md). Anything MicrotubuleWidget needs that is private in PSFWidget is
 proposed upstream as public API rather than imported privately (D-01).
 
 ---
@@ -360,7 +362,7 @@ Task IDs map to requirements in brackets.
 - T1.5 napari reader [IMP-10]; tiled analysis [IMP-11].
 
 ### WP2: Segmentation and selection
-- T2.1 Background subtraction and multiscale 3D Hessian ridge filter; threshold [SEG-01].
+- T2.1 Background subtraction and multiscale Hessian ridge filter on the focus projection; threshold [SEG-01].
 - T2.2 Skeleton, graph, segments, sub-voxel centreline splines with local focus [SEG-02].
 - T2.3 Selection filters with reasons: junctions, length, curvature, isolation, saturation, SNR/SBR, bundles, tilt, z-edges, masks [SEG-03 … SEG-11, SEG-13, SEG-14].
 - T2.4 Manual review [SEG-12].
@@ -424,6 +426,10 @@ work reuses PSFWidget, which shortens M4.
 | **M4: Tracking, reports, automation (alpha)** | WP6 | Session, pair, trend reports in HTML and PDF; unattended watch-folder run with pairing for 1 week on a test machine | Week 15 |
 | **M5: GUI and Shoulds (beta)** | WP7; remaining Shoulds | GUI test script passes; usability session; beta on the three instrument pairs | Week 19 |
 | **M6: Validation and v1.0** | WP8, WP9 | All Musts verified; VAL-01 to VAL-09 passed; ≥ 4 weeks of parallel run; summary report signed | Week 23 |
+
+**Progress (2026-12-08):** M0 is under way: T0.1, T0.2, T0.4, and T0.5 are
+done; T0.3 (reference images) and plan approval are open. See
+[STATUS.md](STATUS.md).
 
 **Critical path:** reference data (T0.3) and synthetic generator (T0.4) →
 segmentation and widths (WP2–WP3) → comparison (WP5) → validation. Baseline
