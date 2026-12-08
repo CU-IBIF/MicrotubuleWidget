@@ -11,8 +11,10 @@ Files written for an output stem ``<stem>``:
     One row per quantity (lateral, axial) with the field summary.
 ``<stem>_centrelines.csv``
     Points along each segment's centreline every 50 nm, for other tools.
+``<stem>_profiles.csv``
+    Measured and expected profiles for the comparison plot (THE-05).
 ``<stem>_run.json``
-    Settings, versions, inputs, counts, checks, and warnings.
+    Settings, versions, inputs, counts, checks, warnings, and expectations.
 
 Numbers are written with ``repr`` precision, so a re-read file gives the
 same values (NFR-04); missing values are empty cells.
@@ -31,6 +33,7 @@ import numpy as np
 
 from microtubulewidget.__about__ import __version__
 from microtubulewidget.analysis import FieldResult
+from microtubulewidget.expectations import Expectations, profile_rows
 from microtubulewidget.measure.fit import ProfileFit
 from microtubulewidget.measure.stats import Summary
 
@@ -97,7 +100,13 @@ FIELD_COLUMNS = (
     "q3_nm",
     "expected_nm",
     "corrected_nm",
+    "predicted_nm",
+    "ratio_predicted",
+    "bead_predicted_nm",
+    "ratio_bead",
+    "spec_status",
 )
+PROFILE_COLUMNS = ("quantity", "source", "position_um", "value")
 
 
 def _cell(value: Any) -> str:
@@ -189,7 +198,12 @@ def station_rows(result: FieldResult) -> list[tuple[Any, ...]]:
 
 
 def _summary_row(
-    name: str, result: FieldResult, summary: Summary | None, expected_nm: float, corrected: float
+    name: str,
+    result: FieldResult,
+    summary: Summary | None,
+    expected_nm: float,
+    corrected: float,
+    theory: tuple[Any, ...],
 ) -> tuple[Any, ...]:
     values: tuple[Any, ...] = (None,) * 7
     if summary is not None:
@@ -210,17 +224,41 @@ def _summary_row(
         *values,
         expected_nm,
         corrected,
+        *theory,
     )
 
 
-def field_rows(result: FieldResult) -> list[tuple[Any, ...]]:
-    """Return the rows of the field table (lateral, axial)."""
+def field_rows(
+    result: FieldResult, expectations: Expectations | None = None
+) -> list[tuple[Any, ...]]:
+    """Return the rows of the field table (lateral, axial).
+
+    ``expected_nm`` is the width that set the analysis scales;
+    ``predicted_nm`` the theoretical prediction (THE-01) and
+    ``bead_predicted_nm`` the bead-based one (THE-03), with measured /
+    expected ratios (THE-02) and the spec status (THE-04).
+    """
     axial, lateral = result.expected_fwhm_um
+    e = expectations
+    theory: dict[str, tuple[Any, ...]] = {"lateral": (None,) * 5, "axial": (None,) * 5}
+    if e is not None:
+        for quantity, ratio, bead_ratio in (
+            ("lateral", e.ratio_lateral, e.bead_ratio_lateral),
+            ("axial", e.ratio_axial, e.bead_ratio_axial),
+        ):
+            predicted = getattr(e.prediction, f"{quantity}_nm") if e.prediction else None
+            bead = getattr(e.bead.prediction, f"{quantity}_nm") if e.bead else None
+            theory[quantity] = (predicted, ratio, bead, bead_ratio, e.spec_status)
     return [
         _summary_row(
-            "lateral", result, result.lateral, lateral * 1000.0, result.lateral_corrected_nm
+            "lateral",
+            result,
+            result.lateral,
+            lateral * 1000.0,
+            result.lateral_corrected_nm,
+            theory["lateral"],
         ),
-        _summary_row("axial", result, result.axial, axial * 1000.0, math.nan),
+        _summary_row("axial", result, result.axial, axial * 1000.0, math.nan, theory["axial"]),
     ]
 
 
@@ -236,8 +274,12 @@ def centreline_rows(result: FieldResult) -> list[tuple[Any, ...]]:
     return rows
 
 
-def run_record(result: FieldResult, inputs: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Return the run record: versions, inputs, settings, checks, and counts."""
+def run_record(
+    result: FieldResult,
+    inputs: dict[str, Any] | None = None,
+    expectations: Expectations | None = None,
+) -> dict[str, Any]:
+    """Return the run record: versions, inputs, settings, checks, counts, and expectations."""
     try:
         from importlib.metadata import version
 
@@ -260,6 +302,7 @@ def run_record(result: FieldResult, inputs: dict[str, Any] | None = None) -> dic
         "saturation_level": result.saturation_level,
         "saturated_fraction": result.saturated_fraction,
         "warnings": list(result.warnings),
+        "expectations": None if expectations is None else expectations.as_dict(),
     }
 
 
@@ -269,6 +312,7 @@ def write_outputs(
     stem: str,
     *,
     inputs: dict[str, Any] | None = None,
+    expectations: Expectations | None = None,
     overwrite: bool = False,
 ) -> list[Path]:
     """Write the CSV tables and the run record; return the paths written.
@@ -282,7 +326,14 @@ def write_outputs(
     out.mkdir(parents=True, exist_ok=True)
     targets = {
         name: out / f"{stem}_{name}"
-        for name in ("segments.csv", "stations.csv", "field.csv", "centrelines.csv", "run.json")
+        for name in (
+            "segments.csv",
+            "stations.csv",
+            "field.csv",
+            "centrelines.csv",
+            "profiles.csv",
+            "run.json",
+        )
     }
     if not overwrite:
         existing = [str(p) for p in targets.values() if p.exists()]
@@ -291,14 +342,19 @@ def write_outputs(
     written = [
         _write(targets["segments.csv"], SEGMENT_COLUMNS, segment_rows(result)),
         _write(targets["stations.csv"], STATION_COLUMNS, station_rows(result)),
-        _write(targets["field.csv"], FIELD_COLUMNS, field_rows(result)),
+        _write(targets["field.csv"], FIELD_COLUMNS, field_rows(result, expectations)),
         _write(
             targets["centrelines.csv"],
             ("segment", "status", "s_um", "y_um", "x_um"),
             centreline_rows(result),
         ),
+        _write(
+            targets["profiles.csv"],
+            PROFILE_COLUMNS,
+            [tuple(r[c] for c in PROFILE_COLUMNS) for r in profile_rows(result, expectations)],
+        ),
     ]
-    record = run_record(result, inputs)
+    record = run_record(result, inputs, expectations)
     targets["run.json"].write_text(
         json.dumps(record, indent=2, sort_keys=True, allow_nan=False, default=_json_default)
         + "\n",
@@ -317,6 +373,7 @@ def _json_default(value: Any) -> Any:
 __all__ = [
     "CENTRELINE_STEP_UM",
     "FIELD_COLUMNS",
+    "PROFILE_COLUMNS",
     "SEGMENT_COLUMNS",
     "STATION_COLUMNS",
     "centreline_rows",

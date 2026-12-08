@@ -65,30 +65,43 @@ vectorial model for widefield, point-scanning, and spinning-disk confocal,
 and the image-scanning (pixel-reassignment) model for Airyscan, NSPARC, and
 Live-SR (PSFWidget THE-01, THE-08, THE-09).
 
-The table below is a first estimate for the BODIPY FL channel (excitation
-488 nm, emission 515 nm), NA 1.40, oil (n = 1.518), from PSFWidget 0.1's
-scalar model, with the LSF approximated by a Gaussian of the PSF FWHM and the
-default shell. It ignores processing (deconvolution, Airyscan processing),
-refractive-index mismatch, and aberrations, so **real measurements are
-expected to be larger**, typically by 10–30% (compare PSFWidget VAL-04's
-plausible range of 1.0–1.3 for beads). The implementation (T4.1) replaces
-the Gaussian approximation with the projected model PSF.
+A microtubule is a line, so its image is the PSF integrated along the
+filament: the line spread function (LSF). `theory.predict.predict_width`
+renders PSFWidget's 3-D model PSF of the channel (`theory.psf3d.theoretical_psf`,
+steps of FWHM/9 laterally and FWHM/16 axially, ±8.5 lateral and ±2.5 axial
+FWHMs), sums it along the filament axis, convolves the resulting LSF(z, y)
+with the tube's cross-section (12 equal-area rings × 48 sectors), and reads
+the FWHMs through the maximum. Integrating along a line makes the LSF
+narrower than the PSF laterally and wider axially, so the predicted widths
+differ from those of a Gaussian of the PSF FWHM. For the image-scanning modes
+PSFWidget gives widths but no 3-D PSF: the ISM widths are scaled by the base
+confocal model's LSF/PSF ratios, and a Gaussian of that width is convolved
+with the tube.
 
-| Configuration | PSF lateral FWHM | Predicted MT lateral width | PSF axial FWHM | Predicted MT axial width |
-|---|---|---|---|---|
-| Point-scanning confocal, 1 AU | 176 nm | 180 nm | 397 nm | 399 nm |
-| Point-scanning confocal, 0.6 AU | 149 nm | 154 nm | 363 nm | 365 nm |
-| Image scanning, 1 AU detector (Airyscan- / NSPARC-like, before processing) | 124 nm | 130 nm | 363 nm | 365 nm |
-| Spinning disk, 50 µm pinhole at 60× (≈ 1.9 AU; CSU-X1) | 179 nm | 183 nm | 455 nm | 456 nm |
-| Spinning disk with photon reassignment (Live-SR-like, before processing) | 121 nm | 127 nm | 376 nm | 378 nm |
+The table is for the BODIPY FL channel (excitation 488 nm, emission 515 nm),
+NA 1.40, oil (n = 1.518), the default tube, and PSFWidget's scalar model. It
+ignores processing (deconvolution, Airyscan processing), refractive-index
+mismatch, and aberrations, so **real measurements are expected to be
+larger**, typically by 10–30% (compare PSFWidget VAL-04's plausible range of
+1.0–1.3 for beads). The width predicted from a bead session (THE-03) uses a
+Gaussian of the measured bead FWHM convolved with the tube.
+
+| Configuration | PSF lateral | LSF lateral | Predicted MT lateral | PSF axial | LSF axial | Predicted MT axial |
+|---|---|---|---|---|---|---|
+| Point-scanning confocal, 1 AU | 176 nm | 168 nm | 171 nm | 397 nm | 424 nm | 427 nm |
+| Point-scanning confocal, 0.6 AU | 149 nm | 146 nm | 150 nm | 363 nm | 380 nm | 382 nm |
+| Image scanning, 1 AU detector (Airyscan- / NSPARC-like, before processing) | 124 nm | 118 nm | 124 nm | 363 nm | 388 nm | 390 nm |
+| Spinning disk, 50 µm pinhole at 60× (≈ 1.9 AU; CSU-X1) | 180 nm | 174 nm | 178 nm | 456 nm | 525 nm | 529 nm |
+| Spinning disk with photon reassignment (Live-SR-like, before processing) | 121 nm | 117 nm | 123 nm | 376 nm | 433 nm | 434 nm |
 
 The ideal improvement factors from this table are about 1.4 laterally and
 1.0–1.2 axially; vendors' processed SR data (with deconvolution) usually
 report more (≈ 1.5–1.7 laterally). Measured improvement factors outside
 roughly 1.2–2.0 laterally should be investigated (VAL-04).
 
-*Reproduce with* `psfwidget.theory.scalar.scalar_width` and `ism_width`
-(PSFWidget, MIT), convolved numerically with the shell profile.
+*Reproduce with* `microtubulewidget.theory.predict.predict_width` on
+`psfwidget.theory.channel_theory` of each configuration; `tests/test_predict.py`
+checks the confocal row.
 
 ## 4. Pipeline
 

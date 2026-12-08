@@ -281,7 +281,7 @@ mtwidget approve results/2027/.../report.pdf --meaning reviewed --db mt.sqlite
 mtwidget selftest --out iqoq/
 ```
 
-Available now (M1, M2): `info` and `analyze`. The other commands above are
+Available now (M1–M3): `info` and `analyze`. The other commands above are
 planned.
 
 Options of `info` and `analyze`:
@@ -302,6 +302,34 @@ image must have the same size in z, y, and x as the processed one.
 `--expected AXIAL,LATERAL` (µm) replaces the theoretical width,
 `--setting KEY=VALUE` changes an analysis setting on top of the profile's
 `[analysis]`, and `--out DIR` / `--overwrite` place the results.
+`--psf-db FILE` links a PSFWidget results database and `--bead-window DAYS`
+(default 30) sets how far the bead session may be from the cell image.
+
+**Predicted widths and bead link.** `analyze` predicts the width of the
+tubulin channel from PSFWidget's theory (METHOD §3) and reports measured /
+predicted ratios [THE-01, THE-02]. When the image needs no prediction
+(`--expected` given) and the metadata do not allow one, the results say so
+and the analysis continues. With `--psf-db`, the bead session of the same
+instrument, objective, channel preset, and modality closest in time to the
+image (`acquired_utc`) is looked up [THE-03]: its bead FWHM, the width
+predicted from it, and measured / bead-predicted ratios are reported. The
+database is never written to: a snapshot is read. The image needs an
+`instrument_id` (from the profile or `--set`) to be matched; with no
+acquisition date the latest session is used and a note says so. For
+processed SR data a note says that the prediction describes the optical PSF,
+not the processed result.
+
+**Spec limits.** Limits in the profile's `[spec]` (`lateral_width_nm_max`,
+`axial_width_nm_max`, `ratio_lateral_max`, `ratio_axial_max`) are checked
+and reported as pass or fail [THE-04]; without limits the spec status is
+*no limits*.
+
+**Output files.** `<stem>_segments.csv`, `_stations.csv`, `_field.csv`
+(with `predicted_nm`, `ratio_predicted`, `bead_predicted_nm`, `ratio_bead`,
+and `spec_status` for each metric), `_centrelines.csv`, `_profiles.csv`
+(the measured average lateral profile, its fit, the predicted and the
+bead-predicted profiles, for plotting [THE-05]), and `_run.json`, whose
+`expectations` key holds the prediction, the bead session, and the checks.
 
 **How the tubulin channel is found.** The channel chosen with `--tubulin`;
 else the profile's `tubulin` role, matched by PSFWidget channel preset,
@@ -375,8 +403,8 @@ zero, deep dark side lobes beside microtubules) are reported as a warning.
 
 ### 7.5 Expected values
 
-For BODIPY FL at NA 1.40, ideal optics give about 180 nm laterally for
-confocal (1 AU) and about 130 nm for image-scanning modes before processing;
+For BODIPY FL at NA 1.40, ideal optics give about 170 nm laterally for
+confocal (1 AU) and about 125 nm for image-scanning modes before processing;
 real widths are usually 10–30% larger. See the table in [METHOD §3](../METHOD.md#3-predicted-widths-the-01).
 
 ### 7.6 Status

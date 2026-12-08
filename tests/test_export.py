@@ -42,6 +42,7 @@ def test_tables_hold_every_segment_and_station(result: FieldResult, tmp_path: Pa
         "field_stations.csv",
         "field_field.csv",
         "field_centrelines.csv",
+        "field_profiles.csv",
         "field_run.json",
     ]
     segments = read(tmp_path / "field_segments.csv")

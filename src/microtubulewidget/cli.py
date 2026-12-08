@@ -33,7 +33,14 @@ from microtubulewidget.acquisition import (
     saturation_note,
 )
 from microtubulewidget.analysis import FieldResult, analyze_volume, detector_saturation
+from microtubulewidget.beadlink import (
+    DEFAULT_WINDOW_DAYS,
+    BeadLinkError,
+    cell_configuration,
+    find_bead_reference,
+)
 from microtubulewidget.compat import IncompatiblePSFWidgetError, require_compatible_psfwidget
+from microtubulewidget.expectations import Expectations, evaluate
 from microtubulewidget.export import write_outputs
 from microtubulewidget.profiles import (
     MicrotubuleProfile,
@@ -44,6 +51,7 @@ from microtubulewidget.profiles import (
 from microtubulewidget.segment.masks import nucleus_mask
 from microtubulewidget.settings import AnalysisSettings
 from microtubulewidget.theory import TubeModel, expected_width_um
+from microtubulewidget.theory.predict import predict_width
 
 EXIT_OK = 0
 EXIT_NOT_READY = 1
@@ -136,6 +144,17 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="KEY=VALUE",
         help="change an analysis setting, e.g. --setting min_snr=8; may be repeated",
     )
+    run.add_argument(
+        "--psf-db",
+        help="PSFWidget results database, read-only, for bead-predicted widths (THE-03)",
+    )
+    run.add_argument(
+        "--bead-window",
+        type=float,
+        default=DEFAULT_WINDOW_DAYS,
+        metavar="DAYS",
+        help=f"largest time from the bead session (default: {DEFAULT_WINDOW_DAYS:g} days)",
+    )
     run.add_argument("--out", default=".", help="output folder (default: current folder)")
     run.add_argument("--overwrite", action="store_true", help="replace existing outputs")
     run.set_defaults(run=_run_analyze)
@@ -194,10 +213,8 @@ def parse_expected(text: str) -> tuple[float, float]:
     return (axial, lateral)
 
 
-def theoretical_expected(
-    stack: Any, channel: int, tube: TubeModel | None = None
-) -> tuple[float, float]:
-    """Return the expected width ``(axial, lateral)`` in µm from PSFWidget's theory.
+def channel_theory_of(stack: Any, channel: int) -> Any:
+    """Return PSFWidget's theory for a channel of a stack.
 
     Raises
     ------
@@ -207,15 +224,31 @@ def theoretical_expected(
     from psfwidget.theory.model import TheoryUnavailableError, channel_theory
 
     try:
-        theory = channel_theory(stack.metadata.channels[channel], stack.metadata)
+        return channel_theory(stack.metadata.channels[channel], stack.metadata)
     except TheoryUnavailableError as exc:
         raise NotReadyError(
             f"no theoretical width: {exc}; give --expected or the metadata"
         ) from exc
+
+
+def theoretical_expected(
+    stack: Any, channel: int, tube: TubeModel | None = None
+) -> tuple[float, float]:
+    """Return the expected width ``(axial, lateral)`` in µm from PSFWidget's theory.
+
+    This Gaussian estimate sets the analysis scales; the reported prediction
+    (THE-01) is :func:`~microtubulewidget.theory.predict.predict_width`.
+
+    Raises
+    ------
+    NotReadyError
+        If the theory lacks a value it needs.
+    """
+    theory = channel_theory_of(stack, channel)
     return expected_width_um(theory.axial_um, theory.lateral_um, tube or TubeModel())
 
 
-def format_text(result: FieldResult, name: str) -> str:
+def format_text(result: FieldResult, name: str, expectations: Expectations | None = None) -> str:
     """Return a short text summary of a result."""
     counts = ", ".join(f"{k} {v}" for k, v in result.counts().items() if v)
     lines = [
@@ -233,6 +266,27 @@ def format_text(result: FieldResult, name: str) -> str:
                 f"(95% CI {summary.ci95_low:.1f}–{summary.ci95_high:.1f}, SD {summary.sd:.1f}, "
                 f"n {summary.n}); expected {1000 * expected:.1f} nm"
             )
+    e = expectations
+    if e is not None:
+        if e.prediction is not None:
+            lines.append(
+                f"  predicted ({e.prediction.model}): lateral {e.prediction.lateral_nm:.1f} nm, "
+                f"axial {e.prediction.axial_nm:.1f} nm; measured/predicted "
+                f"{e.ratio_lateral:.2f}, {e.ratio_axial:.2f}"
+            )
+        if e.bead is not None:
+            bead = e.bead.prediction
+            lines.append(
+                f"  from beads (session {e.bead.session_id}, {e.bead.configuration}): lateral "
+                f"{bead.lateral_nm:.1f} nm, axial {bead.axial_nm:.1f} nm; "
+                f"measured/bead-predicted {e.bead_ratio_lateral:.2f}, {e.bead_ratio_axial:.2f}"
+            )
+        checks = ", ".join(
+            f"{c.name} {c.value:.3g} ≤ {c.limit:g} {'pass' if c.passed else 'FAIL'}"
+            for c in e.checks
+        )
+        lines.append(f"  spec: {e.spec_status}" + (f" ({checks})" if checks else ""))
+        lines += [f"  note: {n}" for n in e.notes]
     lines += [f"  warning: {w}" for w in result.warnings]
     return "\n".join(lines)
 
@@ -380,8 +434,45 @@ def _raw_saturation(
     return voxels, record
 
 
+def _expectations(
+    args: argparse.Namespace,
+    opened: OpenedField,
+    result: FieldResult,
+    theory: Any,
+    tube: TubeModel,
+    notes: list[str],
+) -> Expectations:
+    """Prediction, bead reference, and spec checks for a field (THE-01 … THE-04)."""
+    prediction = predict_width(theory, tube) if theory is not None else None
+    bead = None
+    if args.psf_db:
+        configuration = cell_configuration(opened.stack.metadata, opened.roles.tubulin.index)
+        if configuration is None:
+            notes.append("no instrument_id: bead results cannot be matched (THE-03)")
+        else:
+            acquired = opened.stack.metadata.acquired_utc
+            bead, found = find_bead_reference(
+                args.psf_db,
+                configuration,
+                None if acquired is None else acquired.value,
+                window_days=args.bead_window,
+                tube=tube,
+            )
+            notes.extend(found)
+    return evaluate(
+        result,
+        prediction,
+        bead,
+        opened.profile.spec if opened.profile else None,
+        processed=not opened.processing.is_raw,
+        notes=notes,
+    )
+
+
 def _run_analyze(args: argparse.Namespace) -> int:
     expected = parse_expected(args.expected) if args.expected else None
+    if args.psf_db and not Path(args.psf_db).is_file():
+        raise BeadLinkError(f"PSFWidget database not found: {args.psf_db}")
     opened = open_field(args)
     settings = parse_settings(args.settings, opened.profile.settings if opened.profile else None)
     stack = opened.stack
@@ -391,11 +482,17 @@ def _run_analyze(args: argparse.Namespace) -> int:
         return EXIT_NOT_READY
     channel = opened.roles.tubulin.index
     tube = opened.profile.sample.tube if opened.profile else TubeModel()
+    theory_notes: list[str] = []
     try:
-        expected = expected or theoretical_expected(stack, channel, tube)
+        theory = channel_theory_of(stack, channel)
     except NotReadyError as exc:
-        print(f"mtwidget: {exc}", file=sys.stderr)
-        return EXIT_NOT_READY
+        if expected is None:
+            print(f"mtwidget: {exc}", file=sys.stderr)
+            return EXIT_NOT_READY
+        theory = None
+        theory_notes.append(f"no prediction: {exc} (THE-01)")
+    if expected is None:
+        expected = expected_width_um(theory.axial_um, theory.lateral_um, tube)
     volume = np.asarray(stack.channel(channel))
     voxel = tuple(float(v) for v in stack.voxel_size_um)
     from psfwidget.analysis import saturation_level
@@ -452,8 +549,11 @@ def _run_analyze(args: argparse.Namespace) -> int:
         "metadata": metadata_summary(stack.metadata),
     }
     stem = f"{Path(args.path).stem}_s{args.series}_c{channel}"
-    written = write_outputs(result, args.out, stem, inputs=inputs, overwrite=args.overwrite)
-    print(format_text(result, Path(args.path).name))
+    expectations = _expectations(args, opened, result, theory, tube, theory_notes)
+    written = write_outputs(
+        result, args.out, stem, inputs=inputs, expectations=expectations, overwrite=args.overwrite
+    )
+    print(format_text(result, Path(args.path).name, expectations))
     for path in written:
         print(f"  wrote {path}")
     return EXIT_OK
@@ -476,6 +576,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         FileExistsError,
         FileNotFoundError,
         IncompatiblePSFWidgetError,
+        BeadLinkError,
         ChannelRoleError,
         IndexError,
         InvalidMetadataError,
