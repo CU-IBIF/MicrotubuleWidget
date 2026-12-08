@@ -1,0 +1,123 @@
+[build-system]
+requires = ["hatchling>=1.27", "hatch-vcs>=0.4"]
+build-backend = "hatchling.build"
+
+[project]
+name = "microtubulewidget"
+dynamic = ["version"]
+description = "Resolution assessment on microtubules in fixed cells, alongside PSFWidget."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.12"
+authors = [{ name = "CU-IBIF" }]
+classifiers = [
+    "Development Status :: 2 - Pre-Alpha",
+    "Framework :: napari",
+    "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Scientific/Engineering :: Image Processing",
+]
+# PSFWidget supplies the readers, theory, tracking engine, reports, and
+# automation (docs/PLAN.md D-01). It has no release yet, so it is pinned to a
+# commit of its main branch; the compatible version range is checked at run
+# time (NFR-13, microtubulewidget.compat). Replace the pin with a version
+# range once PSFWidget is released.
+dependencies = [
+    "numpy>=2.1",
+    "packaging>=23.0",
+    "psfwidget @ git+https://github.com/CU-IBIF/PSFWidget.git@44e36899726657ffb77e0c8083179884e509d4ca",
+    "scikit-image>=0.24",
+    "scipy>=1.13",
+]
+
+[project.optional-dependencies]
+test = [
+    "pytest>=8.0",
+    "pytest-cov>=5.0",
+]
+dev = [
+    "microtubulewidget[test]",
+    "mypy>=1.10",
+    "pre-commit>=3.7",
+    "ruff>=0.6",
+    "scipy-stubs",
+]
+
+[project.urls]
+Homepage = "https://github.com/CU-IBIF/MicrotubuleWidget"
+Issues = "https://github.com/CU-IBIF/MicrotubuleWidget/issues"
+
+[tool.hatch.metadata]
+allow-direct-references = true  # the PSFWidget commit pin (see dependencies)
+
+[tool.hatch.version]
+# As PSFWidget: a tagged commit vX.Y.Z builds as X.Y.Z; any other commit as
+# the next version's dev release plus the commit (QA-03).
+source = "vcs"
+
+[tool.hatch.version.raw-options]
+fallback_version = "0.0.0+unknown"
+
+[tool.hatch.build.hooks.vcs]
+version-file = "src/microtubulewidget/_version.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/microtubulewidget"]
+
+# ---------------------------------------------------------------- ruff
+[tool.ruff]
+line-length = 99
+target-version = "py312"
+src = ["src", "tests", "tools"]
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "B", "UP", "N", "NPY", "RUF", "SIM", "PT", "D"]
+ignore = ["D105", "D107"]
+allowed-confusables = ["−", "×", "ρ", "σ", "–"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["check_licenses", "microtubulewidget", "traceability"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "numpy"
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["D", "E501"]
+"tools/**" = ["D"]
+
+# ---------------------------------------------------------------- mypy
+[tool.mypy]
+python_version = "3.12"
+strict = true
+files = ["src", "tests", "tools"]
+mypy_path = "src"
+
+[[tool.mypy.overrides]]
+# skimage ships partial type information only.
+module = ["skimage", "skimage.*"]
+ignore_missing_imports = true
+
+# ---------------------------------------------------------------- pytest
+[tool.pytest.ini_options]
+minversion = "8.0"
+testpaths = ["tests"]
+pythonpath = ["tools"]
+addopts = ["-ra", "--strict-markers", "--strict-config", "--import-mode=importlib"]
+xfail_strict = true
+filterwarnings = ["error"]
+
+# ---------------------------------------------------------------- coverage
+[tool.coverage.run]
+source = ["microtubulewidget"]
+branch = true
+
+[tool.coverage.report]
+fail_under = 85  # NFR-10
+show_missing = true
+skip_covered = true
+exclude_also = ["if TYPE_CHECKING:", "if __name__ == .__main__.:"]

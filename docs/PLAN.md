@@ -2,6 +2,7 @@
 
 **Status:** Draft v0.1, for review
 **Date:** 2026-12-07
+**Current status:** [STATUS.md](STATUS.md)
 **Companion documents:** [V&V Plan](VV_PLAN.md) · [Measurement method](METHOD.md) · [User manual (draft)](manual/USER_MANUAL.md) · [Acquisition SOP](manual/ACQUISITION_SOP.md) · [Traceability matrix](traceability.csv)
 **Sister project:** [PSFWidget](https://github.com/CU-IBIF/PSFWidget) (bead-based PSF QC)
 
@@ -335,8 +336,9 @@ space; segment summaries always kept), `metrics`, `pairs`, `pair_matches`,
 `events`, `exclusions`, `approvals`, `audit_log`, `schema_version`. Every
 table except `schema_version` is append-only by trigger.
 
-**Use of PSFWidget.** Only names in PSFWidget's public API (its `__all__`)
-are used. Anything MicrotubuleWidget needs that is private in PSFWidget is
+**Use of PSFWidget.** Only PSFWidget's public API is used: the modules listed
+in its `tools/build_api_docs.py` (its API reference), names without a leading
+underscore. The names used are listed in [PSFWIDGET_API.md](PSFWIDGET_API.md). Anything MicrotubuleWidget needs that is private in PSFWidget is
 proposed upstream as public API rather than imported privately (D-01).
 
 ---
@@ -424,6 +426,10 @@ work reuses PSFWidget, which shortens M4.
 | **M4: Tracking, reports, automation (alpha)** | WP6 | Session, pair, trend reports in HTML and PDF; unattended watch-folder run with pairing for 1 week on a test machine | Week 15 |
 | **M5: GUI and Shoulds (beta)** | WP7; remaining Shoulds | GUI test script passes; usability session; beta on the three instrument pairs | Week 19 |
 | **M6: Validation and v1.0** | WP8, WP9 | All Musts verified; VAL-01 to VAL-09 passed; ≥ 4 weeks of parallel run; summary report signed | Week 23 |
+
+**Progress (2026-12-08):** M0 is under way: T0.1, T0.2, T0.4, and T0.5 are
+done; T0.3 (reference images) and plan approval are open. See
+[STATUS.md](STATUS.md).
 
 **Critical path:** reference data (T0.3) and synthetic generator (T0.4) →
 segmentation and widths (WP2–WP3) → comparison (WP5) → validation. Baseline

@@ -50,6 +50,10 @@ estimate of the LSF width alone, by either
 - *model fit*: fitting a Gaussian-LSF ⊗ shell model to the aligned average
   profile.
 
+For line-spread widths of 100 nm or more the quadrature estimate is within
+0.6% of the exact model (0.05% at 176 nm; 1.3% at 80 nm), checked in
+`tests/test_tube.py`.
+
 The raw FWHM is the tracked headline metric; the corrected value is reported
 separately with its method (decision D-04).
 

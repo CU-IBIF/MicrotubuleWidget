@@ -116,13 +116,118 @@ changes to theory, readers, or Westgard rules.
 
 ## 4. Traceability
 
-`docs/traceability.csv` lists every requirement with its priority, the user
-needs it serves, the verification methods (**U** unit, **I** integration,
-**S** system, **V** validation, **R** review/inspection), and the
-activities. As in PSFWidget, tests carry requirement markers
-(`@pytest.mark.req("MET-01")`) and `tools/traceability.py --check` fails CI
-when a Must requirement has no test or a test names an unknown ID. Each user
-need is validated by at least one VAL activity:
+### 4.1 Requirements
+
+Legend: **U** = Unit, **I** = Integration, **S** = System, **V** = Validation, **R** = Review or inspection.
+
+| Requirement | Verification method | Test / activity reference |
+|---|---|---|
+| IMP-01 | I, S | GOLD-MT reader fixtures (all formats); cross-platform install |
+| IMP-02 | I, S | GOLD-MT multi-series fixtures; GUI series dialog test |
+| IMP-03 | U, I | Channel-role tests; GOLD-MT channel fixtures |
+| IMP-04 | I | GOLD-MT metadata fixtures (inherited PSFWidget readers) |
+| IMP-05 | U, I | Processing-metadata tests; GOLD-MT processed/raw fixtures; warning on unknown processing |
+| IMP-06 | U, I | Resolver precedence and missing-parameter tests |
+| IMP-07 | U, I | Raw-link saturation tests; report statement without raw |
+| IMP-08 | U | Hash tests for processed and raw inputs |
+| IMP-09 | U, I | Profile schema validation; reference to PSFWidget profile; hashes recorded |
+| IMP-10 | I, S | Reader claims each extension; drag and drop (GUI script) |
+| IMP-11 | I, S | Tiled analysis equals whole-image analysis on SYN-MT; memory cap test |
+| SEG-01 | U, I | Ridge filter and threshold tests; SYN-MT recall |
+| SEG-02 | U | Skeleton graph tests; centreline error on synthetic lines |
+| SEG-03 | U, I, V | Filter threshold tests; SYN-DEF (NFR-02); VAL-02 |
+| SEG-04 | U, I, V | Filter threshold tests; SYN-DEF (NFR-02); VAL-02 |
+| SEG-05 | U, I, V | Filter threshold tests; SYN-DEF (NFR-02); VAL-02 |
+| SEG-06 | U, I, V | Filter threshold tests; SYN-DEF (NFR-02); VAL-02 |
+| SEG-07 | U, I, V | Filter threshold tests; SYN-DEF (NFR-02); VAL-02 |
+| SEG-08 | U, I, V | Filter threshold tests; SYN-DEF (NFR-02); VAL-02 |
+| SEG-09 | U, I, V | Filter threshold tests; SYN-DEF (NFR-02); VAL-02 |
+| SEG-10 | U, I, V | Filter threshold tests; SYN-DEF (NFR-02); VAL-02 |
+| SEG-11 | U, I, V | Filter threshold tests; SYN-DEF (NFR-02); VAL-02 |
+| SEG-12 | I, S | Review tests (Qt-free session); GUI script |
+| SEG-13 | U, I | Counts by reason equal SYN-DEF ground truth |
+| SEG-14 | U, I | Minimum count/length tests; NOT EVALUATED status |
+| MET-01 | U, V | Fit Monte Carlo; SYN-MT accuracy (NFR-01); VAL-01 |
+| MET-02 | U, V | Fit Monte Carlo; SYN-MT axial accuracy; VAL-01 |
+| MET-03 | U | 2D cross-section fit tests |
+| MET-04 | U | Aligned average profile and SE tests |
+| MET-05 | U, I | Summary statistics and bootstrap CI coverage tests |
+| MET-06 | U | Fit quality and station exclusion tests |
+| MET-07 | U | Signal metric tests on known background and amplitude |
+| MET-08 | U | Shell projection and correction tests |
+| MET-09 | U | Nyquist warning tests |
+| MET-10 | U, V | SYN-MT with field-dependent width; VAL-05 |
+| MET-11 | U, V | Decorrelation on synthetic images of known resolution; VAL-04 |
+| MET-12 | U | Synthetic parallel pairs at known spacings |
+| MET-13 | U, V | Synthetic over-processed profiles; VAL-05 processing on/off |
+| CMP-01 | U, S | Pairing rule tests; watch-folder pairing scenario |
+| CMP-02 | U | Registration with known 3D shifts and scale |
+| CMP-03 | U, I | Segment matching tests; SYN-PAIR |
+| CMP-04 | U, I, V | Paired statistics tests; SYN-PAIR known factor; VAL-04 |
+| CMP-05 | U | Unpaired comparison tests |
+| CMP-06 | I, V | Comparison report from fixture DB; VAL-09 |
+| CMP-07 | U | Bleaching check tests |
+| THE-01 | U, R, V | Predicted width vs independent projection; citation review; VAL-04 |
+| THE-02 | U, I | Ratio tests; processed-data statement in report |
+| THE-03 | I, V | PSFWidget DB fixture: lookup, read-only; VAL-06 |
+| THE-04 | U, S | Spec evaluation tests; alert scenario |
+| THE-05 | I, R | Report figure snapshot; visual review |
+| TRK-01 | I | DB persistence round trip |
+| TRK-02 | I | Configuration keying tests incl. processing preset and pairs |
+| TRK-03 | I, V | Integration with PSFWidget control/Westgard; LJ-SIM; VAL-07 |
+| TRK-04 | U, I | Slide change creates event |
+| TRK-05 | U, V | Signal covariate warning; LJ-SIM fading; VAL-07 |
+| TRK-06 | I, S | Backup, export, import round trip; restore drill |
+| REP-01 | I, R, V | Report generation tests; VAL-09 |
+| REP-02 | I, R, V | Report generation tests; VAL-09 |
+| REP-03 | I, R, V | Report generation tests; VAL-09 |
+| REP-04 | I, R, V | Report generation tests; VAL-09 |
+| REP-05 | U, I | Path template and no-overwrite tests |
+| REP-06 | I, R, V | Report generation tests; VAL-09 |
+| REP-07 | I, R | Branding test; visual review |
+| AUT-01 | S | CLI scenarios for every command |
+| AUT-02 | S | Watch-folder and scheduler scenarios; 7-day soak; alert test |
+| AUT-03 | S | Pairing in watch folder: order, delay, orphan, duplicate |
+| UI-01 | S, V | pytest-qt tests; GUI script; VAL-08 |
+| UI-02 | S, V | pytest-qt tests; GUI script; VAL-08 |
+| UI-03 | S | pytest-qt tests; GUI script |
+| UI-04 | S | pytest-qt tests; GUI script |
+| UI-05 | S | Worker-thread tests; GUI script |
+| UI-06 | I | Sample data opens through npe2 |
+| UI-07 | R, I | Every public name documented; API usage tests |
+| NFR-01 | U, I | SYN-MT Monte Carlo; width_accuracy.md |
+| NFR-02 | I | SYN-DEF selection study |
+| NFR-03 | V | VAL-01 |
+| NFR-04 | I | Reproducibility test |
+| NFR-05 | S | Benchmark |
+| NFR-06 | S | CI matrix; manual install |
+| NFR-07 | S | Corrupt-file and empty-field scenarios |
+| NFR-08 | I, R | Append-only trigger tests; schema review |
+| NFR-09 | V | VAL-08 |
+| NFR-10 | R | Coverage gate ≥ 85%; docs review |
+| NFR-11 | R | Licence audit; CI licence check |
+| NFR-12 | R, S | Network-share refusal test; priority test |
+| NFR-13 | I, S | Pinned and latest PSFWidget CI jobs; coexistence install; self-test version check |
+| QA-01 | I, R | Identity and UTC on every record type |
+| QA-02 | I, S, V | Approval round trip; re-issue versioning; VAL-09 |
+| QA-03 | I | Profile, PSF profile, and config hashes recorded; change detected |
+| QA-04 | I | Hash linkage; no-overwrite; backup verification |
+| QA-05 | S, R | Self-test on clean install per OS; IQ/OQ record review |
+| QA-06 | I | Audit export and review report for a period |
+| QA-07 | R | Validation document set reviewed at release |
+
+`docs/traceability.csv` is generated from this table and PLAN §3 by
+`tools/traceability.py`: it lists every requirement with its priority, the
+user needs it serves, the verification methods, and the activities.
+`python tools/traceability.py --check` (CI and pre-commit) fails when the CSV
+is stale or when a requirement lacks a row here. As in PSFWidget, tests carry
+requirement markers (`@pytest.mark.req("MET-01")`); an unknown ID fails test
+collection, and `pytest --req-report=FILE` writes the coverage-by-requirement
+report kept with each release.
+
+### 4.2 User needs
+
+Each user need is validated by at least one VAL activity:
 
 | Need | Validated by |
 |---|---|

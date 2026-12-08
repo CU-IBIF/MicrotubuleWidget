@@ -22,14 +22,17 @@ Texas Red-X phalloidin, anti-tubulin with BODIPY FL) it will:
 It will have a napari GUI, a command-line interface (`mtwidget`), and a
 Python API, in the same style as PSFWidget, on which it builds.
 
-> **Status:** planning (M0). This repository holds the plan for review; no
-> code yet. See the documents below and the open questions in
+> **Status:** M0 (foundation) in progress. The plan is under review; the
+> project scaffold, the PSFWidget dependency, the labelled-microtubule model,
+> and the synthetic microtubule generator are in place. No analysis yet. See
+> [docs/STATUS.md](docs/STATUS.md) and the open questions in
 > [PLAN §8](docs/PLAN.md#8-open-questions-for-stakeholders).
 
 ## Documentation
 
 | Document | For |
 |---|---|
+| [Status and outstanding items](docs/STATUS.md) | What is done and what is waiting on whom |
 | [Project plan](docs/PLAN.md) | Scope, stakeholders and user needs, requirements, architecture, tasks, milestones, decisions, open questions, risks |
 | [V&V plan](docs/VV_PLAN.md) | How each requirement is verified and each user need validated |
 | [Measurement method](docs/METHOD.md) | What a microtubule width measures, the labelled-microtubule model, predicted widths, pipeline, limits |
@@ -37,6 +40,28 @@ Python API, in the same style as PSFWidget, on which it builds.
 | [User manual (draft)](docs/manual/USER_MANUAL.md) | The planned GUI, CLI, profiles, results, comparisons, tracking, reports, automation |
 | [Acquisition SOP (draft)](docs/manual/ACQUISITION_SOP.md) | How to image the BPAE slide on each instrument pair |
 | [Example profiles (draft)](examples/profiles/README.md) | Profiles for the three instrument pairs |
+| [PSFWidget API used](docs/PSFWIDGET_API.md) | Which PSFWidget functions are used, and upstream requests |
+| [Licence audit](docs/LICENSE_AUDIT.md) | Licences of all dependencies |
+| [CONTRIBUTING](CONTRIBUTING.md) | Developer setup, checks, conventions |
+
+## Development
+
+```bash
+python -m pip install -e ".[dev]"
+pre-commit install
+python -m pytest
+```
+
+A synthetic field to try:
+
+```python
+import numpy as np
+from microtubulewidget.synthetic import make_microtubule_field, optics_from_theory
+
+optics = optics_from_theory("confocal", 488, 515, 1.40, 1.518, pinhole_au=1.0)
+field = make_microtubule_field(np.random.default_rng(0), optics=optics, n_bundles=2)
+print(field.data.shape, field.truth.lateral_fwhm_nm)   # (24, 384, 384) ~180 nm
+```
 
 ## License
 
