@@ -1,4 +1,4 @@
-# DRAFT: Zeiss LSM 980, confocal and Airyscan (planned format; see README).
+# DRAFT: Zeiss LSM 980, confocal and Airyscan (values TBD; see README).
 [profile]
 id = "lsm980-mt"
 psf_profile = "../../../PSFWidget/examples/profiles/lsm980.toml"

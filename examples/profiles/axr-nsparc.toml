@@ -1,4 +1,4 @@
-# DRAFT: Nikon AX R, confocal and NSPARC (planned format; see README).
+# DRAFT: Nikon AX R, confocal and NSPARC (values TBD; see README).
 [profile]
 id = "axr-mt"
 psf_profile = "../../../PSFWidget/examples/profiles/axr-nsparc.toml"

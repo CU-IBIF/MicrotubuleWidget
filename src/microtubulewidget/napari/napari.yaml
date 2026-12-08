@@ -1,0 +1,11 @@
+name: microtubulewidget
+display_name: MicrotubuleWidget
+contributions:
+  commands:
+    - id: microtubulewidget.get_reader
+      title: Open a cell stack for microtubule analysis
+      python_name: microtubulewidget.napari.reader:get_reader
+  readers:
+    - command: microtubulewidget.get_reader
+      filename_patterns: ["*.nd2", "*.lif", "*.czi", "*.tif", "*.tiff"]
+      accepts_directories: false

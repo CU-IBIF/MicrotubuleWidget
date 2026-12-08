@@ -1,9 +1,10 @@
 # Example microtubule profiles (drafts)
 
-These profiles illustrate the **planned** profile format (PLAN IMP-09,
-user manual §5) for the three instrument pairs. They are drafts for review:
-the schema will be fixed in M1, and values marked `TBD` wait on the open
-questions in [PLAN §8](../../docs/PLAN.md#8-open-questions-for-stakeholders).
+These profiles follow the microtubule profile format (PLAN IMP-09, user
+manual §5; loader `microtubulewidget.profiles`) for the three instrument
+pairs; `tests/test_profiles.py` checks that they are valid. They are still
+drafts: values marked `TBD` wait on the open questions in
+[PLAN §8](../../docs/PLAN.md#8-open-questions-for-stakeholders).
 
 Each profile refers to a PSFWidget instrument profile (`psf_profile`), which
 supplies the instrument, objectives, channel matching, and optics. The paths

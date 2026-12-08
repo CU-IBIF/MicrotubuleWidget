@@ -230,6 +230,7 @@ def analyze_volume(
     exclude: NDArray[np.bool_] | None = None,
     tube: TubeModel | None = None,
     nominal_saturation: float | None = None,
+    saturated_voxels: NDArray[np.bool_] | None = None,
 ) -> FieldResult:
     """Segment microtubules in a stack and measure their widths.
 
@@ -251,13 +252,27 @@ def analyze_volume(
         Labelled-microtubule model for the width correction (MET-08).
     nominal_saturation
         Detector saturation level from the file's metadata, if known.
+    saturated_voxels
+        Saturated voxels ``(z, y, x)`` found in another acquisition of the same
+        field, normally the raw image of a processed one (IMP-07). Replaces the
+        check on ``volume``, whose intensities processing has changed.
     """
     settings = settings or AnalysisSettings()
     tube = tube or TubeModel()
     vz, pixel, _ = voxel_size_um
     axial, lateral = expected_fwhm_um
-    level = detector_saturation(volume, settings.saturation_level, nominal_saturation)
-    saturated = None if level is None else (np.asarray(volume) >= level).any(axis=0)
+    sat_voxels: NDArray[np.bool_] | None
+    level: float | None = None  # of ``volume``; a raw image's level is the caller's record
+    if saturated_voxels is not None:
+        sat_voxels = np.asarray(saturated_voxels, dtype=np.bool_)
+        if sat_voxels.shape != volume.shape:
+            raise ValueError(
+                f"saturated voxels {sat_voxels.shape} do not match the stack {volume.shape}"
+            )
+    else:
+        level = detector_saturation(volume, settings.saturation_level, nominal_saturation)
+        sat_voxels = None if level is None else np.asarray(volume) >= level
+    saturated = None if sat_voxels is None else sat_voxels.any(axis=0)
     ridge = find_filaments(volume, voxel_size_um, expected_fwhm_um, settings, saturated)
     trim_px = settings.junction_trim_factor * lateral / pixel
     graph = skeleton_graph(
@@ -268,9 +283,7 @@ def analyze_volume(
     )
 
     saturated_fraction = (
-        float(np.count_nonzero(np.asarray(volume) >= level)) / volume.size
-        if level is not None
-        else 0.0
+        float(np.count_nonzero(sat_voxels)) / volume.size if sat_voxels is not None else 0.0
     )
     context = sampling_context(
         volume,
@@ -278,7 +291,7 @@ def analyze_volume(
         expected_fwhm_um,
         graph.labels,
         ridge.focus_index,
-        level,
+        sat_voxels,
         settings,
         exclude,
         ridge.mask,
@@ -335,7 +348,7 @@ def analyze_volume(
             f"z step {1000 * vz:.0f} nm exceeds Nyquist {1000 * nyquist_axial:.0f} nm for "
             "the expected width (MET-09)"
         )
-    if level is None:
+    if sat_voxels is None:
         warnings.append("floating-point data: saturation could not be checked (SEG-07)")
     return FieldResult(
         voxel_size_um=voxel_size_um,
