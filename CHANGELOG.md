@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### M3 (predicted widths, bead link, spec limits)
+
+- Predicted widths (THE-01): PSFWidget's 3-D model PSF projected along the
+  filament (LSF) and convolved with the tube; image-scanning modes from the
+  ISM widths. Measured / predicted ratios (THE-02), with a note for
+  processed data.
+- Bead link (THE-03): `analyze --psf-db` reads a PSFWidget results database
+  through a read-only snapshot and uses the closest bead session of the same
+  configuration within `--bead-window` days (default 30).
+- Spec limits from the profile's `[spec]` with pass/fail (THE-04).
+- New output `<stem>_profiles.csv` (THE-05) and field columns
+  `predicted_nm`, `ratio_predicted`, `bead_predicted_nm`, `ratio_bead`,
+  `spec_status`; `expectations` in the run record.
+- `analyze` continues without a prediction when `--expected` is given.
+- METHOD §3: table recomputed with the LSF (narrower laterally, wider
+  axially than the PSF).
+
 ### M1 (import and profiles)
 
 - Microtubule profiles (`microtubulewidget.profiles`, IMP-09): strict TOML

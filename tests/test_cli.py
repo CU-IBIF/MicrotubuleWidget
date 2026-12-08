@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 import json
 from pathlib import Path
 
@@ -19,6 +20,7 @@ from microtubulewidget.cli import (
 )
 from microtubulewidget.settings import AnalysisSettings
 from microtubulewidget.synthetic import make_microtubule_field
+from test_beadlink import make_bead_database
 from test_profiles import INSTRUMENT, PROFILE
 
 METADATA = [
@@ -60,7 +62,14 @@ def test_analyze_writes_results(
     names = sorted(p.name for p in tmp_path.iterdir())
     assert names == sorted(
         f"cells_s0_c0_{n}"
-        for n in ("segments.csv", "stations.csv", "field.csv", "centrelines.csv", "run.json")
+        for n in (
+            "segments.csv",
+            "stations.csv",
+            "field.csv",
+            "centrelines.csv",
+            "profiles.csv",
+            "run.json",
+        )
     )
     out = capsys.readouterr().out
     assert "lateral width" in out
@@ -247,3 +256,77 @@ def test_role_and_profile_errors(cells: dict[str, Path], tmp_path: Path) -> None
     assert main([*args, "--profile", scope]) == EXIT_OK
     not_ready = ["info", str(cells["cells"]), "--tubulin", "1", "--no-hash"]
     assert main(not_ready) == EXIT_NOT_READY
+
+
+@pytest.mark.req("THE-01", "THE-02", "THE-03", "THE-04", "THE-05")
+def test_analyze_with_predictions_and_beads(
+    cells: dict[str, Path],
+    tmp_path: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    database = make_bead_database(tmp_path_factory.mktemp("qc"))
+    args = [
+        "analyze",
+        str(cells["cells"]),
+        "--profile",
+        str(cells["mt"]),
+        *CELL_METADATA,
+        "--set",
+        "channel.1.preset_id=green",
+        "--set",
+        "objective_id=63x",
+        "--set",
+        "acquired_utc=2026-11-11T10:00:00+00:00",
+        "--psf-db",
+        str(database),
+        "--out",
+        str(tmp_path),
+        "--no-hash",
+    ]
+    assert main(args) == EXIT_OK
+    out = capsys.readouterr().out
+    assert "predicted (scalar confocal" in out
+    assert "from beads (session 2, scope / 63x / green / confocal)" in out
+    assert "spec: pass (lateral_width_nm_max" in out
+    record = json.loads((tmp_path / "cells_s0_c1_run.json").read_text(encoding="utf-8"))
+    e = record["expectations"]
+    assert e["prediction"]["model"].endswith("LSF ⊗ tube")
+    assert e["bead"]["days_apart"] == pytest.approx(1 - 1 / 24)  # 11 Nov 10:00 to 12 Nov 09:00
+    assert e["ratio_lateral"] > 0
+    assert e["spec_status"] == "pass"
+    with (tmp_path / "cells_s0_c1_field.csv").open(encoding="utf-8") as handle:
+        rows = list(csv.DictReader(handle))
+    assert float(rows[0]["predicted_nm"]) == pytest.approx(e["prediction"]["lateral_nm"])
+    assert float(rows[1]["bead_predicted_nm"]) == pytest.approx(e["bead"]["predicted_axial_nm"])
+    assert rows[0]["spec_status"] == "pass"
+    with (tmp_path / "cells_s0_c1_profiles.csv").open(encoding="utf-8") as handle:
+        sources = {r["source"] for r in csv.DictReader(handle)}
+    assert sources == {"measured average", "measured fit", "predicted", "bead predicted"}
+    # No bead configuration matches; then no instrument and no theory: still analysed.
+    other = [a if a != "objective_id=63x" else "objective_id=40x" for a in args]
+    assert main([*other, "--overwrite"]) == EXIT_OK
+    assert "no bead results" in capsys.readouterr().out
+    bare = [
+        "analyze",
+        str(cells["sr"]),
+        "--expected",
+        "0.6,0.2",
+        # Ready for analysis, but with no excitation there is no theory.
+        "--set",
+        "numerical_aperture=1.4",
+        "--set",
+        "immersion_ri=1.518",
+        "--set",
+        "channel.0.emission_nm=515",
+        "--psf-db",
+        str(database),
+        "--out",
+        str(tmp_path),
+        "--no-hash",
+    ]
+    assert main(bare) == EXIT_OK
+    out = capsys.readouterr().out
+    assert "note: no prediction" in out
+    assert "no instrument_id" in out
+    assert main([*bare, "--overwrite", "--psf-db", str(tmp_path / "none.sqlite")]) == EXIT_ERROR

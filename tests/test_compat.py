@@ -52,8 +52,11 @@ def test_missing_psfwidget_is_reported(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 USED_NOW = {
-    "psfwidget.theory": ["scalar_width"],
+    "psfwidget.theory": ["scalar_width", "Theory"],
     "psfwidget.theory.model": ["channel_theory", "TheoryUnavailableError"],
+    "psfwidget.theory.psf3d": ["theoretical_psf"],
+    "psfwidget.tracking.store": ["ResultsDatabase", "configurations_matching"],
+    "psfwidget.tracking.schema": ["SchemaError"],
     "psfwidget.analysis": ["inferred_saturation", "saturation_level"],
     "psfwidget.io": [
         "read_stack",
@@ -91,3 +94,6 @@ def test_psfwidget_public_api_used_is_present() -> None:
 
     assert callable(ImageStack.with_metadata)
     assert callable(ChannelPreset.matches)
+    from psfwidget.tracking.store import ResultsDatabase
+
+    assert callable(ResultsDatabase.points)

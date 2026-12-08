@@ -67,24 +67,36 @@ Readiness: PSFWidget's `problems()` asks for the optics of every channel; only
 the measured channel's are now required (`analysis_problems`), as a nucleus
 channel without an emission wavelength need not block the analysis.
 
-## 5. Test summary
+## 5. M3 (predicted widths, bead link, comparison)
 
-194 tests, 97% coverage (branch) of the package; the full suite takes about
-2–3 minutes. Requirement-tagged tests now also cover IMP-01, IMP-03,
-IMP-05 … IMP-10, SEG-11 (nucleus) and QA-03 (profile hashes).
+| Task | Status | Notes |
+|---|---|---|
+| T4.1 Predicted widths [THE-01, THE-02] | **Done** | `theory.predict`: PSFWidget's 3-D model PSF summed to the LSF, convolved with the tube (METHOD §3 table). ISM modes scale PSFWidget's ISM widths by the LSF/PSF ratios. Measured / predicted ratios per metric; a note for processed data |
+| T4.2 Bead link [THE-03] | **Done (synthetic database)** | `beadlink`: read-only snapshot of a PSFWidget database; same instrument, objective, preset, and modality; closest session within 30 days (`--bead-window`); bead-predicted width and ratios |
+| T4.3 Spec limits [THE-04], profiles [THE-05] | **Done; figure in M4** | Width and ratio limits from the profile's `[spec]`, pass/fail per metric. The aligned, fitted, predicted, and bead-predicted lateral profiles go to `_profiles.csv`; the plot is part of the session report (M4). Improvement-factor limits come with pairs |
+| WP5 Modality comparison [CMP-01 … CMP-07] | Not started | Next: pairing, registration, segment matching, improvement factors |
 
-## 6. Outstanding and waiting on whom
+Not yet checked: the predictions against real widths (VAL-04, needs T0.3),
+and the bead link against a real PSFWidget database of the facility.
+
+## 6. Test summary
+
+205 tests, 98% coverage (branch) of the package; the full suite takes about
+2–3 minutes. Requirement-tagged tests now also cover THE-01 … THE-05.
+
+## 7. Outstanding and waiting on whom
 
 | Item | Waiting on |
 |---|---|
 | Reference images from the three instrument pairs (T0.3) | Facility |
 | Answers to PLAN §8 (slide, objectives, SR processing, Live-SR software, limits) | Facility manager |
 | Approval of PLAN, METHOD, VV_PLAN | Project lead + facility manager |
-| Upstream PSFWidget requests (read-only database; series dialog) | PSFWidget maintainers |
+| Upstream PSFWidget requests (read-only database, now worked around with a snapshot; series dialog) | PSFWidget maintainers |
 | Where CZI/ND2 files store SR processing parameters (T1.2), and whether raw and processed files match voxel for voxel (T1.3) | Reference files (T0.3) |
 
-## 7. Next
+## 8. Next
 
-M3 (predicted widths and the PSFWidget bead link) on the M1 and M2 results.
+The rest of M3: modality comparison (WP5: pairs, registration, matched
+segments, improvement factors).
 When the reference files arrive: M1 golden fixtures per format, vendor
 processing metadata, raw-link checks, and the first look at real data.
