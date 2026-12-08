@@ -1,4 +1,4 @@
-"""Command line: ``mtwidget`` (AUT-01; ``info`` and ``analyze`` so far).
+"""Command line: ``mtwidget`` (AUT-01; ``info``, ``analyze``, and ``pair`` so far).
 
 Files are read with PSFWidget's readers and instrument profiles, so metadata,
 profiles, and ``--set`` overrides work as in ``psfwidget``. The expected
@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+from numpy.typing import NDArray
 
 from microtubulewidget.__about__ import __version__
 from microtubulewidget.acquisition import (
@@ -39,9 +40,13 @@ from microtubulewidget.beadlink import (
     cell_configuration,
     find_bead_reference,
 )
+from microtubulewidget.compare.matching import DEFAULT_MIN_COVERAGE, DEFAULT_TOLERANCE_UM
+from microtubulewidget.compare.pair import PairResult, compare_fields
+from microtubulewidget.compare.pairing import PairMember, check_pair, choose_rule
+from microtubulewidget.compare.statistics import DEFAULT_MAX_SIGNAL_DROP
 from microtubulewidget.compat import IncompatiblePSFWidgetError, require_compatible_psfwidget
 from microtubulewidget.expectations import Expectations, evaluate
-from microtubulewidget.export import write_outputs
+from microtubulewidget.export import write_outputs, write_pair_outputs
 from microtubulewidget.profiles import (
     MicrotubuleProfile,
     MicrotubuleProfileError,
@@ -65,6 +70,14 @@ class NotReadyError(Exception):
 def _add_input_options(command: argparse.ArgumentParser) -> None:
     command.add_argument("path", help="an .nd2, .lif, .czi, .tif, or .tiff file")
     command.add_argument("--series", type=int, default=0, help="series index (default: 0)")
+    _add_source_options(command)
+    command.add_argument(
+        "--processing",
+        help="processing of the image: a profile processing id, 'raw', or a description",
+    )
+
+
+def _add_source_options(command: argparse.ArgumentParser) -> None:
     command.add_argument("--timepoint", type=int, default=0, help="timepoint (default: 0)")
     command.add_argument("--tile", type=int, default=0, help="mosaic tile index (default: 0)")
     command.add_argument(
@@ -89,11 +102,31 @@ def _add_input_options(command: argparse.ArgumentParser) -> None:
     )
     command.add_argument("--nucleus", type=int, help="nucleus (DAPI) channel index")
     command.add_argument("--actin", type=int, help="actin (phalloidin) channel index")
-    command.add_argument(
-        "--processing",
-        help="processing of the image: a profile processing id, 'raw', or a description",
-    )
     command.add_argument("--no-hash", action="store_true", help="skip the SHA-256 hash")
+
+
+def _add_analysis_options(command: argparse.ArgumentParser) -> None:
+    command.add_argument(
+        "--setting",
+        dest="settings",
+        action="append",
+        default=[],
+        metavar="KEY=VALUE",
+        help="change an analysis setting, e.g. --setting min_snr=8; may be repeated",
+    )
+    command.add_argument(
+        "--psf-db",
+        help="PSFWidget results database, read-only, for bead-predicted widths (THE-03)",
+    )
+    command.add_argument(
+        "--bead-window",
+        type=float,
+        default=DEFAULT_WINDOW_DAYS,
+        metavar="DAYS",
+        help=f"largest time from the bead session (default: {DEFAULT_WINDOW_DAYS:g} days)",
+    )
+    command.add_argument("--out", default=".", help="output folder (default: current folder)")
+    command.add_argument("--overwrite", action="store_true", help="replace existing outputs")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -136,28 +169,66 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="AXIAL,LATERAL",
         help="expected microtubule FWHM in µm, instead of the theoretical value",
     )
-    run.add_argument(
-        "--setting",
-        dest="settings",
-        action="append",
-        default=[],
-        metavar="KEY=VALUE",
-        help="change an analysis setting, e.g. --setting min_snr=8; may be repeated",
-    )
-    run.add_argument(
-        "--psf-db",
-        help="PSFWidget results database, read-only, for bead-predicted widths (THE-03)",
-    )
-    run.add_argument(
-        "--bead-window",
-        type=float,
-        default=DEFAULT_WINDOW_DAYS,
-        metavar="DAYS",
-        help=f"largest time from the bead session (default: {DEFAULT_WINDOW_DAYS:g} days)",
-    )
-    run.add_argument("--out", default=".", help="output folder (default: current folder)")
-    run.add_argument("--overwrite", action="store_true", help="replace existing outputs")
+    _add_analysis_options(run)
     run.set_defaults(run=_run_analyze)
+
+    pair = commands.add_parser(
+        "pair",
+        help="compare a reference and an enhanced (SR) image of the same field",
+        description=(
+            "Analyse a reference (e.g. confocal) and an enhanced (SR) image, register them, "
+            "match segments, and report improvement factors with 95%% CIs, a paired test, "
+            "and a bleaching check (CMP-01 … CMP-07). Both images may be series of one "
+            "file. With --unpaired, images of different fields are compared by their field "
+            "summaries only. Writes each image's outputs and <pair>_pair_segments.csv and "
+            "_pair.json."
+        ),
+    )
+    pair.add_argument("reference", help="reference image file (e.g. confocal)")
+    pair.add_argument("enhanced", help="enhanced image file (e.g. Airyscan, NSPARC, Live-SR)")
+    for side in ("reference", "enhanced"):
+        pair.add_argument(
+            f"--{side}-series", type=int, default=0, help=f"series of the {side} image"
+        )
+        pair.add_argument(
+            f"--{side}-set",
+            dest=f"{side}_assignments",
+            action="append",
+            default=[],
+            metavar="KEY=VALUE",
+            help=f"metadata override for the {side} image only; may be repeated",
+        )
+        pair.add_argument(f"--{side}-processing", help=f"processing of the {side} image")
+    _add_source_options(pair)
+    _add_analysis_options(pair)
+    pair.add_argument("--rule", help="pair rule id of the profile (default: the one that fits)")
+    pair.add_argument(
+        "--unpaired",
+        action="store_true",
+        help="the images show different fields: compare field summaries only (CMP-05)",
+    )
+    pair.add_argument(
+        "--match-tolerance",
+        type=float,
+        default=1000.0 * DEFAULT_TOLERANCE_UM,
+        metavar="NM",
+        help="largest centreline distance of matched segments (default: %(default)g nm)",
+    )
+    pair.add_argument(
+        "--match-coverage",
+        type=float,
+        default=DEFAULT_MIN_COVERAGE,
+        metavar="FRACTION",
+        help="least matched fraction of the shorter segment (default: %(default)g)",
+    )
+    pair.add_argument(
+        "--max-signal-drop",
+        type=float,
+        default=DEFAULT_MAX_SIGNAL_DROP,
+        metavar="FRACTION",
+        help="signal drop between the images that warns of bleaching (default: %(default)g)",
+    )
+    pair.set_defaults(run=_run_pair)
     return parser
 
 
@@ -244,8 +315,18 @@ def theoretical_expected(
     NotReadyError
         If the theory lacks a value it needs.
     """
-    theory = channel_theory_of(stack, channel)
-    return expected_width_um(theory.axial_um, theory.lateral_um, tube or TubeModel())
+    return theory_width_um(channel_theory_of(stack, channel), tube)
+
+
+def theory_width_um(theory: Any, tube: TubeModel | None = None) -> tuple[float, float]:
+    """Return the Gaussian expected width ``(axial, lateral)`` in µm of a PSFWidget theory.
+
+    Image-scanning modes use the ISM widths, so an SR image's scales fit its
+    resolution.
+    """
+    lateral = theory.ism_lateral_um if theory.ism_lateral_um is not None else theory.lateral_um
+    axial = theory.ism_axial_um if theory.ism_axial_um is not None else theory.axial_um
+    return expected_width_um(axial, lateral, tube or TubeModel())
 
 
 def format_text(result: FieldResult, name: str, expectations: Expectations | None = None) -> str:
@@ -469,10 +550,21 @@ def _expectations(
     )
 
 
-def _run_analyze(args: argparse.Namespace) -> int:
+@dataclass
+class Analysed:
+    """A field analysed by :func:`analyse`, with what the outputs need."""
+
+    opened: OpenedField
+    result: FieldResult
+    expectations: Expectations
+    inputs: dict[str, Any]
+    stem: str
+    volume: NDArray[Any]
+
+
+def analyse(args: argparse.Namespace) -> Analysed | int:
+    """Open, check, and analyse one field; an exit code if it is not ready."""
     expected = parse_expected(args.expected) if args.expected else None
-    if args.psf_db and not Path(args.psf_db).is_file():
-        raise BeadLinkError(f"PSFWidget database not found: {args.psf_db}")
     opened = open_field(args)
     settings = parse_settings(args.settings, opened.profile.settings if opened.profile else None)
     stack = opened.stack
@@ -487,12 +579,12 @@ def _run_analyze(args: argparse.Namespace) -> int:
         theory = channel_theory_of(stack, channel)
     except NotReadyError as exc:
         if expected is None:
-            print(f"mtwidget: {exc}", file=sys.stderr)
+            print(f"mtwidget: {Path(args.path).name}: {exc}", file=sys.stderr)
             return EXIT_NOT_READY
         theory = None
         theory_notes.append(f"no prediction: {exc} (THE-01)")
     if expected is None:
-        expected = expected_width_um(theory.axial_um, theory.lateral_um, tube)
+        expected = theory_width_um(theory, tube)
     volume = np.asarray(stack.channel(channel))
     voxel = tuple(float(v) for v in stack.voxel_size_um)
     from psfwidget.analysis import saturation_level
@@ -550,10 +642,167 @@ def _run_analyze(args: argparse.Namespace) -> int:
     }
     stem = f"{Path(args.path).stem}_s{args.series}_c{channel}"
     expectations = _expectations(args, opened, result, theory, tube, theory_notes)
+    return Analysed(opened, result, expectations, inputs, stem, volume)
+
+
+def _write_field(args: argparse.Namespace, done: Analysed) -> None:
     written = write_outputs(
-        result, args.out, stem, inputs=inputs, expectations=expectations, overwrite=args.overwrite
+        done.result,
+        args.out,
+        done.stem,
+        inputs=done.inputs,
+        expectations=done.expectations,
+        overwrite=args.overwrite,
     )
-    print(format_text(result, Path(args.path).name, expectations))
+    print(format_text(done.result, Path(args.path).name, done.expectations))
+    for path in written:
+        print(f"  wrote {path}")
+
+
+def _run_analyze(args: argparse.Namespace) -> int:
+    if args.psf_db and not Path(args.psf_db).is_file():
+        raise BeadLinkError(f"PSFWidget database not found: {args.psf_db}")
+    done = analyse(args)
+    if isinstance(done, int):
+        return done
+    _write_field(args, done)
+    return EXIT_OK
+
+
+def _side_args(args: argparse.Namespace, side: str) -> argparse.Namespace:
+    values = dict(vars(args))
+    values.update(
+        path=getattr(args, side),
+        series=getattr(args, f"{side}_series"),
+        assignments=[*args.assignments, *getattr(args, f"{side}_assignments")],
+        processing=getattr(args, f"{side}_processing"),
+        raw=None,
+        raw_series=0,
+        expected=None,
+    )
+    return argparse.Namespace(**values)
+
+
+def pair_member(done: Analysed, name: str) -> PairMember:
+    """Return what pairing needs to know of an analysed image (CMP-01)."""
+    metadata = done.opened.stack.metadata
+    modality = None if metadata.modality is None else metadata.modality.value
+    channel = metadata.channels[done.opened.roles.tubulin.index]
+    pinhole = channel.pinhole_airy
+    acquired = metadata.acquired_utc
+    return PairMember(
+        name=name,
+        modality=None if modality is None else str(getattr(modality, "value", modality)),
+        enhancement=done.opened.processing.enhancement,
+        processing=done.opened.processing.id,
+        pinhole_airy=None if pinhole is None else float(pinhole.value),
+        acquired_utc=None if acquired is None else acquired.value,
+    )
+
+
+def format_pair_text(pair: PairResult) -> str:
+    """Return a short text summary of a pair."""
+    lines = [
+        f"pair ({pair.kind}): {pair.reference.name} vs {pair.enhanced.name}: {pair.status}"
+        + (f"; rule {pair.rule_id}" if pair.rule_id else "")
+    ]
+    if pair.registration is not None:
+        r = pair.registration
+        shift = ", ".join(f"{1000 * v:.0f}" for v in r.shift_um)
+        lines.append(
+            f"  registration: shift (z, y, x) {shift} nm; correlation {r.correlation:.2f}; "
+            f"overlap {100 * r.overlap:.0f}%; matched segments {len(pair.matches)}"
+        )
+    predicted = {"lateral": pair.predicted_lateral, "axial": pair.predicted_axial}
+    for metric, paired, unpaired_ in (
+        ("lateral", pair.lateral, pair.unpaired_lateral),
+        ("axial", pair.axial, pair.unpaired_axial),
+    ):
+        expected = predicted[metric]
+        tail = f"; predicted {expected:.2f}" if expected is not None else ""
+        if paired is not None:
+            p = "—" if paired.p_value is None else f"{paired.p_value:.2g}"
+            lines.append(
+                f"  {metric} improvement: {paired.factor:.2f} (95% CI {paired.ci_low:.2f}–"
+                f"{paired.ci_high:.2f}, n {paired.n}, Wilcoxon p {p}); ratio of field means "
+                + ("—" if paired.field_ratio is None else f"{paired.field_ratio:.2f}")
+                + tail
+            )
+        elif unpaired_ is not None:
+            lines.append(
+                f"  {metric} ratio (unpaired): {unpaired_.ratio:.2f} (95% CI "
+                f"{unpaired_.ci_low:.2f}–{unpaired_.ci_high:.2f}, n {unpaired_.n_reference} / "
+                f"{unpaired_.n_enhanced})" + tail
+            )
+    if pair.signal is not None:
+        s = pair.signal
+        order = f"{s.first} first" if s.first else "order unknown"
+        lines.append(
+            f"  signal per µm: second / first {s.integral_ratio:.2f} ({order}); "
+            f"peak {s.peak_ratio:.2f}"
+        )
+    checks = "; ".join(
+        f"{c.name} {c.value:.2f} ({'≥' if c.passed else '<'} {c.limit:g})" for c in pair.checks
+    )
+    lines.append(f"  spec: {pair.spec_status}" + (f" ({checks})" if checks else ""))
+    lines += [f"  note: {n}" for n in pair.notes]
+    lines += [f"  warning: {w}" for w in pair.warnings]
+    return "\n".join(lines)
+
+
+def _run_pair(args: argparse.Namespace) -> int:
+    if args.psf_db and not Path(args.psf_db).is_file():
+        raise BeadLinkError(f"PSFWidget database not found: {args.psf_db}")
+    if args.match_tolerance <= 0 or not 0 < args.match_coverage <= 1:
+        raise ValueError("--match-tolerance must be positive and --match-coverage in (0, 1]")
+    sides: dict[str, Analysed] = {}
+    side_args: dict[str, argparse.Namespace] = {}
+    for side in ("reference", "enhanced"):
+        side_args[side] = _side_args(args, side)
+        done = analyse(side_args[side])
+        if isinstance(done, int):
+            return done
+        sides[side] = done
+    ref, enh = sides["reference"], sides["enhanced"]
+    names = {side: f"{Path(a.path).name} series {a.series}" for side, a in side_args.items()}
+    ref_member = pair_member(ref, names["reference"])
+    enh_member = pair_member(enh, names["enhanced"])
+    profile = ref.opened.profile
+    rule, notes = choose_rule(profile.pairs if profile else (), ref_member, enh_member, args.rule)
+    if not args.unpaired:
+        notes += check_pair(rule, ref_member, enh_member)
+    if ref.result.voxel_size_um[1] < enh.result.voxel_size_um[1]:
+        notes.append(
+            "the reference image has the finer pixels: the enhanced image is usually the "
+            "finer one; check the order of the files (CMP-02)"
+        )
+    pair = compare_fields(
+        ref.result,
+        enh.result,
+        ref.volume,
+        enh.volume,
+        ref_member,
+        enh_member,
+        paired=not args.unpaired,
+        rule_id=None if rule is None else rule.id,
+        predictions=(ref.expectations.prediction, enh.expectations.prediction),
+        spec=profile.spec if profile else None,
+        tolerance_um=args.match_tolerance / 1000.0,
+        min_coverage=args.match_coverage,
+        max_signal_drop=args.max_signal_drop,
+        notes=notes,
+    )
+    for side in ("reference", "enhanced"):
+        _write_field(side_args[side], sides[side])
+    stem = f"{ref.stem}__{enh.stem}"
+    written = write_pair_outputs(
+        pair,
+        args.out,
+        stem,
+        inputs={"reference": ref.inputs, "enhanced": enh.inputs},
+        overwrite=args.overwrite,
+    )
+    print(format_pair_text(pair))
     for path in written:
         print(f"  wrote {path}")
     return EXIT_OK

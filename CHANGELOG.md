@@ -2,7 +2,22 @@
 
 ## Unreleased
 
-### M3 (predicted widths, bead link, spec limits)
+### M3b (modality comparison)
+
+- `mtwidget pair REFERENCE ENHANCED`: analyses both images, registers them,
+  matches segments, and reports improvement factors (CMP-01 … CMP-05,
+  CMP-07). Writes `_pair_segments.csv` and `_pair.json` beside each image's
+  outputs. `--unpaired` compares field summaries of different fields.
+- `compare` package: pair rules and automatic pairing by time and stage
+  position; 3D registration with scale and sub-voxel shift; segment matching
+  on the common part; median improvement factor with bootstrap CI and
+  Wilcoxon test; unpaired ratio; bleaching check on the signal per µm.
+- Spec limits `improvement_lateral_min` and `improvement_axial_min`.
+- `synthetic.make_pair` (SYN-PAIR).
+- SR images are analysed at the scale of their ISM width rather than the
+  confocal width.
+
+### M3a (predicted widths, bead link, spec limits)
 
 - Predicted widths (THE-01): PSFWidget's 3-D model PSF projected along the
   filament (LSF) and convolved with the tube; image-scanning modes from the

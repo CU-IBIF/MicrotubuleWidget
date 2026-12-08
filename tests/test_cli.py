@@ -330,3 +330,124 @@ def test_analyze_with_predictions_and_beads(
     assert "note: no prediction" in out
     assert "no instrument_id" in out
     assert main([*bare, "--overwrite", "--psf-db", str(tmp_path / "none.sqlite")]) == EXIT_ERROR
+
+
+@pytest.fixture(scope="module")
+def pair_files(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
+    """SYN-PAIR as files: a confocal and an Airyscan-like image, and a profile."""
+    from microtubulewidget.synthetic import OpticsSpec, make_pair
+
+    folder = tmp_path_factory.mktemp("pair")
+    reference, enhanced = make_pair(
+        np.random.default_rng(5),
+        reference_optics=OpticsSpec((0.45, 0.18, 0.18)),
+        enhanced_optics=OpticsSpec((0.40, 0.125, 0.125)),
+        shift_um=(0.1, 0.27, -0.33),
+        signal_kept=0.9,
+        n_single=14,
+        shape=(24, 256, 256),
+    )
+    for name, f in (("conf", reference), ("sr", enhanced)):
+        vz, vy, vx = f.voxel_size_um
+        tifffile.imwrite(
+            folder / f"{name}.tif",
+            f.data,
+            imagej=True,
+            resolution=(1 / vx, 1 / vy),
+            metadata={"spacing": vz, "unit": "um", "axes": "ZYX"},
+        )
+    (folder / "scope.toml").write_text(INSTRUMENT, encoding="utf-8")
+    profile = PROFILE.replace("min_snr = 8", "min_segments = 5").replace(
+        "lateral_width_nm_max = 260", "lateral_width_nm_max = 260\nimprovement_lateral_min = 1.3"
+    )
+    (folder / "mt.toml").write_text(profile, encoding="utf-8")
+    return {p.stem: p for p in folder.iterdir()}
+
+
+PAIR_METADATA = [
+    "--set",
+    "numerical_aperture=1.4",
+    "--set",
+    "immersion_ri=1.518",
+    "--set",
+    "channel.0.excitation_nm=488",
+    "--set",
+    "modality=confocal",
+    "--set",
+    "channel.0.pinhole_airy=1",
+    "--reference-set",
+    "acquired_utc=2026-11-11T10:00:00+00:00",
+    "--enhanced-set",
+    "resolution_enhancement=Airyscan",
+    "--enhanced-set",
+    "acquired_utc=2026-11-11T10:04:00+00:00",
+]
+
+
+@pytest.mark.req("AUT-01", "CMP-01", "CMP-02", "CMP-03", "CMP-04", "CMP-05", "CMP-07", "THE-04")
+def test_pair_command(
+    pair_files: dict[str, Path], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    args = [
+        "pair",
+        str(pair_files["conf"]),
+        str(pair_files["sr"]),
+        "--profile",
+        str(pair_files["mt"]),
+        *PAIR_METADATA,
+        "--out",
+        str(tmp_path),
+        "--no-hash",
+    ]
+    assert main(args) == EXIT_OK
+    out = capsys.readouterr().out
+    assert (
+        "pair (paired): conf.tif series 0 vs sr.tif series 0: EVALUATED; rule confocal-vs-sr"
+        in out
+    )
+    assert "registration: shift (z, y, x)" in out
+    assert "lateral improvement: 1.4" in out
+    assert "spec: pass (improvement_lateral_min 1.4" in out
+    assert "(reference first)" in out
+    stem = "conf_s0_c0__sr_s0_c0"
+    record = json.loads((tmp_path / f"{stem}_pair.json").read_text(encoding="utf-8"))
+    pair = record["pair"]
+    assert pair["rule"] == "confocal-vs-sr"
+    assert pair["reference"]["processing"] == "raw"
+    assert pair["enhanced"]["processing"] == "sr"
+    assert pair["registration"]["shift_um"] == pytest.approx([0.1, 0.27, -0.33], abs=0.01)
+    assert pair["improvement_lateral"]["factor"] == pytest.approx(1.405, rel=0.02)
+    assert pair["predicted_improvement"]["lateral"] > 1.2
+    assert record["inputs"]["enhanced"]["file"] == "sr.tif"
+    with (tmp_path / f"{stem}_pair_segments.csv").open(encoding="utf-8") as handle:
+        rows = list(csv.DictReader(handle))
+    assert len(rows) == pair["matched_segments"] >= 5
+    assert (tmp_path / "sr_s0_c0_run.json").exists()
+    assert (tmp_path / "conf_s0_c0_field.csv").exists()
+    # The SR image is analysed at its own (ISM) scale.
+    sr_run = json.loads((tmp_path / "sr_s0_c0_run.json").read_text(encoding="utf-8"))
+    assert sr_run["expected_fwhm_um"]["lateral"] < 0.14
+
+    # Unpaired: field summaries only; the pair outputs are replaced.
+    assert main([*args, "--unpaired", "--overwrite"]) == EXIT_OK
+    out = capsys.readouterr().out
+    assert "pair (unpaired)" in out
+    assert "lateral ratio (unpaired): 1.4" in out
+    # Swapped: the files fit the rule the wrong way round, which is noted.
+    swapped = [*args, "--rule", "confocal-vs-sr", "--overwrite"]
+    swapped[1], swapped[2] = swapped[2], swapped[1]
+    swapped = [
+        a.replace("--reference-set", "--X").replace("--enhanced-set", "--reference-set")
+        for a in swapped
+    ]
+    swapped = [a.replace("--X", "--enhanced-set") for a in swapped]
+    assert main(swapped) == EXIT_OK
+    out = capsys.readouterr().out
+    assert "does not fit the reference side" in out
+    assert "the reference image has the finer pixels" in out
+    # Errors and an image that is not ready.
+    assert main([*args, "--rule", "nope", "--overwrite"]) == EXIT_ERROR
+    assert main([*args, "--match-tolerance", "0", "--overwrite"]) == EXIT_ERROR
+    assert main([*args, "--psf-db", str(tmp_path / "none.sqlite")]) == EXIT_ERROR
+    bare = ["pair", str(pair_files["conf"]), str(pair_files["sr"]), "--out", str(tmp_path)]
+    assert main(bare) == EXIT_NOT_READY

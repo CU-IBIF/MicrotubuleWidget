@@ -513,6 +513,8 @@ M6.
 - Müller, C. B., & Enderlein, J. (2010). Image scanning microscopy. *Phys. Rev. Lett.*, 104, 198101.
 - Azuma, T., & Kei, T. (2015). Super-resolution spinning-disk confocal microscopy using optical photon reassignment. *Opt. Express*, 23(11), 15003–15011. (Optical photon reassignment in spinning-disk confocal)
 - Cole, R. W., Jinadasa, T., & Brown, C. M. (2011). Measuring and interpreting point spread functions to determine confocal microscope resolution and ensure quality control. *Nat. Protoc.*, 6, 1929–1941.
+- Guizar-Sicairos, M., Thurman, S. T., & Fienup, J. R. (2008). Efficient subpixel image registration algorithms. *Opt. Lett.*, 33(2), 156–158.
+- Wilcoxon, F. (1945). Individual comparisons by ranking methods. *Biometrics Bulletin*, 1(6), 80–83.
 - Westgard, J. O., et al. (1981). A multi-rule Shewhart chart for quality control in clinical chemistry. *Clin. Chem.*, 27(3), 493–501.
 - OECD (1998). Principles on Good Laboratory Practice; OECD (2016). Advisory Document No. 17, Application of GLP Principles to Computerised Systems.
 - PSFWidget: [PLAN.md](https://github.com/CU-IBIF/PSFWidget/blob/main/docs/PLAN.md), [THEORY.md](https://github.com/CU-IBIF/PSFWidget/blob/main/docs/THEORY.md).

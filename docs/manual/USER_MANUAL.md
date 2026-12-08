@@ -281,7 +281,7 @@ mtwidget approve results/2027/.../report.pdf --meaning reviewed --db mt.sqlite
 mtwidget selftest --out iqoq/
 ```
 
-Available now (M1–M3): `info` and `analyze`. The other commands above are
+Available now (M1–M3): `info`, `analyze`, and `pair`. The other commands above are
 planned.
 
 Options of `info` and `analyze`:
@@ -330,6 +330,22 @@ and `spec_status` for each metric), `_centrelines.csv`, `_profiles.csv`
 (the measured average lateral profile, its fit, the predicted and the
 bead-predicted profiles, for plotting [THE-05]), and `_run.json`, whose
 `expectations` key holds the prediction, the bead session, and the checks.
+
+**Pairs.** `mtwidget pair REFERENCE ENHANCED` analyses both images as
+`analyze` does (each writes its own outputs) and compares them (§8). Both
+images may be series of one file (`--reference-series`, `--enhanced-series`).
+`--set` applies to both images, `--reference-set` and `--enhanced-set` to one
+(e.g. `--enhanced-set resolution_enhancement=Airyscan`), and
+`--reference-processing` / `--enhanced-processing` give each one's
+processing. The pair rule is the profile's `[[pair]]` that both images fit,
+or `--rule ID` (a side that does not fit is noted). Further options:
+`--unpaired` (different fields), `--match-tolerance NM` (default 150),
+`--match-coverage FRACTION` (default 0.7), `--max-signal-drop FRACTION`
+(default 0.2). It writes `<reference stem>__<enhanced stem>_pair_segments.csv`
+(one row per matched segment: widths and ratios on the common part, signal
+per µm) and `_pair.json` (registration, improvement factors, unpaired ratios,
+bleaching check, predicted improvement, spec checks, notes, inputs of both
+images).
 
 **How the tubulin channel is found.** The channel chosen with `--tubulin`;
 else the profile's `tubulin` role, matched by PSFWidget channel preset,
@@ -415,12 +431,36 @@ no spec limits and no control limits yet.
 
 ## 8. Comparing modalities and instruments
 
-- **Paired** (preferred): improvement factor from matched segments of the
-  same field; removes cell-to-cell differences [CMP-03, CMP-04].
-- **Unpaired**: ratio of field means from different fields, labelled
-  *unpaired*, with a wider CI [CMP-05].
-- **Bleaching check**: a drop in signal of more than 20% between the two
-  images of a pair gives a warning [CMP-07].
+- **Pairing** [CMP-01]: the profile's `[[pair]]` rules say what the reference
+  and the enhanced image are (modality, enhancement, processing id, pinhole
+  within 0.05 AU). Images more than `max_time_min` apart, or (when the stage
+  position is known) more than `max_stage_distance_um`, are noted. Stage
+  positions are not yet read from files.
+- **Registration** [CMP-02]: the reference is resampled to the enhanced
+  image's voxel size; the shift is found laterally on the maximum
+  projections, then in 3D on the overlap, to 1/20 voxel. The shift, the
+  correlation after registration, and the overlap are reported; under 50%
+  overlap gives a warning.
+- **Paired** (preferred) [CMP-03, CMP-04]: accepted segments match when
+  their stations lie within 150 nm of the other's centreline over at least
+  70% of the shorter one. Each matched segment's widths are medians over the
+  common part, and its ratio is reference / enhanced. The improvement factor
+  is the median ratio with a 95% bootstrap CI (2000 draws), the number of
+  matched segments, a Wilcoxon signed-rank test of the log widths, the ratio
+  of field means, and the predicted improvement (ratio of the predicted
+  widths, §7.5). Fewer than 5 matched segments leave the pair NOT EVALUATED.
+- **Unpaired** [CMP-05]: `--unpaired` compares the length-weighted mean
+  widths of different fields, labelled *unpaired*, with a CI from two
+  independent bootstraps and a Mann-Whitney test; the CI is wider.
+- **Bleaching check** [CMP-07]: the signal per µm of filament (the
+  cross-section's Gaussian volume over the voxel volume, which does not
+  depend on resolution or sampling) of the second image over the first, on
+  matched segments. A drop of more than 20% gives a warning. Detector gain
+  and processing also enter this ratio, so watch it across sessions with the
+  SOP's alternating order; with unknown acquisition times there is no check.
+- **Spec limits**: `improvement_lateral_min` and `improvement_axial_min` in
+  the profile's `[spec]` are checked on the improvement factor (on the
+  unpaired ratio for unpaired images) [THE-04].
 - **Cross-instrument comparison**: `mtwidget compare` or the comparison
   report puts all configurations measured on the slide in a period side by
   side with predicted and bead-predicted widths [CMP-06].

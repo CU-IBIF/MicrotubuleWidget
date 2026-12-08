@@ -74,15 +74,22 @@ channel without an emission wavelength need not block the analysis.
 | T4.1 Predicted widths [THE-01, THE-02] | **Done** | `theory.predict`: PSFWidget's 3-D model PSF summed to the LSF, convolved with the tube (METHOD §3 table). ISM modes scale PSFWidget's ISM widths by the LSF/PSF ratios. Measured / predicted ratios per metric; a note for processed data |
 | T4.2 Bead link [THE-03] | **Done (synthetic database)** | `beadlink`: read-only snapshot of a PSFWidget database; same instrument, objective, preset, and modality; closest session within 30 days (`--bead-window`); bead-predicted width and ratios |
 | T4.3 Spec limits [THE-04], profiles [THE-05] | **Done; figure in M4** | Width and ratio limits from the profile's `[spec]`, pass/fail per metric. The aligned, fitted, predicted, and bead-predicted lateral profiles go to `_profiles.csv`; the plot is part of the session report (M4). Improvement-factor limits come with pairs |
-| WP5 Modality comparison [CMP-01 … CMP-07] | Not started | Next: pairing, registration, segment matching, improvement factors |
+| T5.1 Pairing [CMP-01], registration [CMP-02] | **Done (synthetic)** | `compare.pairing`: pair rules (modality, enhancement, processing, pinhole), time and stage tolerances, automatic pairing of a list of images (`find_pairs`, for AUT-03). `compare.register`: resampling to the SR grid, lateral then 3D cross-correlation to 1/20 voxel, padded so large shifts do not wrap. **Not done:** stage positions are not read from files (not in PSFWidget's metadata; needs the reference files) |
+| T5.2 Matching, statistics, bleaching [CMP-03 … CMP-05, CMP-07] | **Done (synthetic)** | `compare.matching`, `compare.statistics`, `compare.pair`; `mtwidget pair` with `--unpaired`. Improvement-factor spec limits. On SYN-PAIR: shift within 10 nm, paired factors within 2% of the truth (VV_PLAN asks for 3%), 30% signal loss found within 3% |
+| T5.3 Cross-instrument comparison [CMP-06] | Not started | Needs the results database (M4) |
 
 Not yet checked: the predictions against real widths (VAL-04, needs T0.3),
-and the bead link against a real PSFWidget database of the facility.
+the bead link against a real PSFWidget database of the facility, and
+registration and matching on real confocal/SR pairs, where processing and
+noise differ more than in SYN-PAIR. The bleaching check includes detector
+gain differences between modalities (METHOD §4.1); how large they are in a
+real pair is seen on the reference set.
 
 ## 6. Test summary
 
-205 tests, 98% coverage (branch) of the package; the full suite takes about
-2–3 minutes. Requirement-tagged tests now also cover THE-01 … THE-05.
+215 tests, 98% coverage (branch) of the package; the full suite takes about
+3 minutes. Requirement-tagged tests now also cover THE-01 … THE-05 and
+CMP-01 … CMP-05, CMP-07.
 
 ## 7. Outstanding and waiting on whom
 
@@ -96,7 +103,7 @@ and the bead link against a real PSFWidget database of the facility.
 
 ## 8. Next
 
-The rest of M3: modality comparison (WP5: pairs, registration, matched
-segments, improvement factors).
+M3 is done apart from CMP-06, which needs the results database. Next is M4
+(results database, tracking, reports, automation), as PLAN §6 orders it.
 When the reference files arrive: M1 golden fixtures per format, vendor
 processing metadata, raw-link checks, and the first look at real data.
