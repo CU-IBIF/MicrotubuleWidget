@@ -51,7 +51,18 @@ def test_missing_psfwidget_is_reported(monkeypatch: pytest.MonkeyPatch) -> None:
     assert "not installed" in status.message
 
 
-USED_NOW = {"psfwidget.theory": ["scalar_width"]}
+USED_NOW = {
+    "psfwidget.theory": ["scalar_width"],
+    "psfwidget.theory.model": ["channel_theory", "TheoryUnavailableError"],
+    "psfwidget.analysis": ["inferred_saturation", "saturation_level"],
+    "psfwidget.io": [
+        "read_stack",
+        "parse_assignments",
+        "InvalidMetadataError",
+        "UnsupportedFileError",
+    ],
+    "psfwidget.profiles": ["load_profile", "ProfileError"],
+}
 """docs/PSFWIDGET_API.md, "Used now"."""
 
 

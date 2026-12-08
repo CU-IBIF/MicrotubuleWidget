@@ -161,8 +161,8 @@ only the integration is re-verified.
 
 | ID | Requirement | Pri | Needs |
 |---|---|---|---|
-| SEG-01 | The system shall enhance filaments with a multiscale Hessian ridge filter in 3D (scales set from the theoretical PSF of the channel) after background subtraction, and threshold it to a filament mask (automatic threshold, user-adjustable). | M | UN-01 |
-| SEG-02 | The system shall skeletonise the mask, build a filament graph, split it into **segments** between junctions and end points, and fit a smooth sub-voxel 3D centreline to each segment. | M | UN-01 |
+| SEG-01 | The system shall enhance filaments with a multiscale Hessian ridge filter (scales set from the theoretical PSF of the channel) after background subtraction, and threshold it to a filament mask (automatic threshold, user-adjustable). The filter may work on the focus projection of the stack (METHOD §4, step 2). | M | UN-01 |
+| SEG-02 | The system shall skeletonise the mask, build a filament graph, split it into **segments** between junctions and end points, and fit a smooth sub-pixel centreline to each segment, with the local focus z at each station. | M | UN-01 |
 | SEG-03 | The system shall reject segment parts within a configurable distance (default 2× expected lateral FWHM) of any **junction or crossing**, and segments that end in such zones shorter than the minimum length. | M | UN-04 |
 | SEG-04 | The system shall reject segments shorter than a minimum length (default 1.0 µm after trimming). | M | UN-04 |
 | SEG-05 | The system shall reject segments whose curvature radius falls below a minimum (default 2 µm) anywhere along the measured part. | M | UN-04 |
@@ -362,7 +362,7 @@ Task IDs map to requirements in brackets.
 - T1.5 napari reader [IMP-10]; tiled analysis [IMP-11].
 
 ### WP2: Segmentation and selection
-- T2.1 Background subtraction and multiscale 3D Hessian ridge filter; threshold [SEG-01].
+- T2.1 Background subtraction and multiscale Hessian ridge filter on the focus projection; threshold [SEG-01].
 - T2.2 Skeleton, graph, segments, sub-voxel centreline splines with local focus [SEG-02].
 - T2.3 Selection filters with reasons: junctions, length, curvature, isolation, saturation, SNR/SBR, bundles, tilt, z-edges, masks [SEG-03 … SEG-11, SEG-13, SEG-14].
 - T2.4 Manual review [SEG-12].

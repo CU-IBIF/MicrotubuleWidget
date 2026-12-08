@@ -11,6 +11,7 @@ from microtubulewidget.theory.tube import (
     TubeModel,
     convolved_fwhm_nm,
     corrected_fwhm_nm,
+    expected_width_um,
     profile_fwhm,
 )
 
@@ -19,5 +20,6 @@ __all__ = [
     "TubeModel",
     "convolved_fwhm_nm",
     "corrected_fwhm_nm",
+    "expected_width_um",
     "profile_fwhm",
 ]

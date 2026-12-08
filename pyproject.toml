@@ -35,6 +35,9 @@ dependencies = [
     "scipy>=1.13",
 ]
 
+[project.scripts]
+mtwidget = "microtubulewidget.cli:main"
+
 [project.optional-dependencies]
 test = [
     "pytest>=8.0",
@@ -106,7 +109,7 @@ ignore_missing_imports = true
 [tool.pytest.ini_options]
 minversion = "8.0"
 testpaths = ["tests"]
-pythonpath = ["tools"]
+pythonpath = ["tools", "tests"]
 addopts = ["-ra", "--strict-markers", "--strict-config", "--import-mode=importlib"]
 xfail_strict = true
 filterwarnings = ["error"]

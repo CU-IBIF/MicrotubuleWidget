@@ -9,11 +9,15 @@ PSFWidget defines as the modules listed in its `tools/build_api_docs.py`
 name without a leading underscore. `tests/test_compat.py` checks that every
 module and name listed under *Used now* is still there.
 
-## Used now (M0)
+## Used now (M2)
 
 | Module | Names | Used for |
 |---|---|---|
 | `psfwidget.theory` | `scalar_width` | `synthetic.optics_from_theory`: synthetic fields at the resolution of a real configuration; predicted widths in M3 |
+| `psfwidget.theory.model` | `channel_theory`, `TheoryUnavailableError` | `mtwidget analyze`: the expected filament width (PSF convolved with the tube), which sets the filter scales and window sizes |
+| `psfwidget.analysis` | `saturation_level`, `inferred_saturation` | Detector saturation level of the stack (SEG-04), read the same way as for beads |
+| `psfwidget.io` | `read_stack`, `parse_assignments`, `InvalidMetadataError`, `UnsupportedFileError` | `mtwidget analyze`: reading files, `--set` metadata overrides, exit codes |
+| `psfwidget.profiles` | `load_profile`, `ProfileError` | `mtwidget analyze --profile` |
 
 ## Planned use
 

@@ -139,3 +139,19 @@ def corrected_fwhm_nm(measured_fwhm_nm: float, tube: TubeModel | None = None) ->
     tube = tube or TubeModel()
     excess = measured_fwhm_nm**2 - tube.equivalent_fwhm_nm**2
     return math.sqrt(excess) if excess > 0 else math.nan
+
+
+def expected_width_um(
+    psf_axial_um: float, psf_lateral_um: float, tube: TubeModel | None = None
+) -> tuple[float, float]:
+    """Return the expected microtubule width ``(axial, lateral)`` in µm for a PSF.
+
+    The line-spread function of a Gaussian PSF has the PSF's FWHM; each is
+    convolved with the projected tube. This sets the analysis scales; the full
+    prediction from PSFWidget's theory (THE-01) replaces it in M3.
+    """
+    tube = tube or TubeModel()
+    return (
+        convolved_fwhm_nm(psf_axial_um * 1000.0, tube) / 1000.0,
+        convolved_fwhm_nm(psf_lateral_um * 1000.0, tube) / 1000.0,
+    )

@@ -1,6 +1,6 @@
 # MicrotubuleWidget: Status and Outstanding Items
 
-**Date:** 2026-12-08 · **Milestone:** M0 (foundation), in progress
+**Date:** 2026-12-08 · **Milestone:** M0 (foundation) done except reference data and plan approval; M2 (segmentation and widths) on synthetic data done
 **Plan:** [PLAN.md](PLAN.md) §5–6 · **V&V:** [VV_PLAN.md](VV_PLAN.md)
 
 ## 1. M0 tasks
@@ -27,14 +27,34 @@ width, quadrature correction (`microtubulewidget.theory`).
 | ≥ 1 paired reference set per instrument | **Not met**: waiting for T0.3 data |
 | Requirements baselined (plan approved) | **Not met**: plan under review |
 
-## 3. Test summary
+## 3. M2 (segmentation and widths)
 
-83 tests, 98.6% line coverage of the package. Requirement-tagged tests so
-far: MET-08 (tube model), NFR-01 and NFR-02 (generator ground truth for the
-accuracy and selection studies), NFR-11 (licences), NFR-13 (PSFWidget
-compatibility and API).
+Started ahead of M1 on synthetic data, as planned.
 
-## 4. Outstanding and waiting on whom
+| Task | Status | Notes |
+|---|---|---|
+| T2.1 Ridge filter, threshold [SEG-01] | **Done** | 2D Hessian filter on the focus projection (METHOD §4 step 2 gives the reason); robust automatic threshold with a local relative floor; saturated pixels join the mask |
+| T2.2 Skeleton graph, centrelines [SEG-02] | **Done** | Junctions by crossing number, spur pruning with end markers, branch-labelled junction zones; two-pass sub-pixel centrelines |
+| T2.3 Selection filters [SEG-03 … SEG-10, SEG-13, SEG-14] | **Done** | Per-station crowding, reason order in METHOD §4 step 7. SEG-11 takes a user exclusion mask; the nucleus mask (DAPI) waits for M1 channel roles |
+| T2.4 Manual review [SEG-12] | Not started | GUI, M5 |
+| T3.1–T3.4 Cross-sections, fits, summaries [MET-01 … MET-07] | **Done** | Pixel-centre lateral profiles, axial fits, aligned-profile fit, length-weighted bootstrap summaries |
+| T3.8 Accuracy study [NFR-01, NFR-02] | **Done (synthetic)** | [validation/width_accuracy.md](validation/width_accuracy.md): segment bias ≤ 0.5% for 98–392 nm lateral and 302–901 nm axial; 97.6% of valid segments accepted, 96.5% of defects rejected correctly (18 fields) |
+| CLI `mtwidget analyze` [AUT-01 subset, REP-04] | **Done** | Reads files through PSFWidget, expected width from its theory, writes segment, station, field and centreline CSVs and a run record; exit codes as PSFWidget |
+
+**M2 exit:** NFR-01 and NFR-02 met on synthetic data; CLI writes CSV. The
+first look at real data waits for T0.3.
+
+Known limitation: a crossing filament that merges into a segment's end as
+a T is sometimes not seen (about 3% of crossing segments in the study).
+
+## 4. Test summary
+
+150 tests, 97.9% coverage (branch) of the package; the full suite takes
+about 3 minutes. Requirement-tagged tests now cover SEG-01 … SEG-11,
+SEG-13, SEG-14, MET-01 … MET-09, NFR-01, NFR-02, NFR-04, NFR-11, NFR-13,
+REP-04 and AUT-01.
+
+## 5. Outstanding and waiting on whom
 
 | Item | Waiting on |
 |---|---|
@@ -44,9 +64,8 @@ compatibility and API).
 | Upstream PSFWidget requests (read-only database; series dialog) | PSFWidget maintainers |
 | Nucleus (DAPI) channel in synthetic fields, for SEG-11 tests | Developer, with M2 |
 
-## 5. Next: M1 (import and profiles) and M2 (segmentation and widths)
+## 6. Next
 
-M1 needs the reference files for its golden fixtures; the profile schema and
-channel roles can start before. M2 can start now on synthetic data: ridge
-filter, skeleton graph, selection filters, cross-section fits, and the
-accuracy study (NFR-01, NFR-02).
+M1 (import, channel roles, profiles) needs the reference files for its
+golden fixtures; the profile schema can start now. Then M3 (theory and bead
+link) on the M2 results.
