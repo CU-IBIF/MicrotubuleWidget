@@ -60,7 +60,7 @@ from microtubulewidget.synthetic import make_microtubule_field, optics_from_theo
 
 optics = optics_from_theory("confocal", 488, 515, 1.40, 1.518, pinhole_au=1.0)
 field = make_microtubule_field(np.random.default_rng(0), optics=optics, n_bundles=2)
-print(field.data.shape, field.truth.lateral_fwhm_nm)   # (24, 384, 384) ~180 nm
+print(field.data.shape, field.truth.lateral_fwhm_nm)  # (24, 384, 384) ~180 nm
 ```
 
 ## License
