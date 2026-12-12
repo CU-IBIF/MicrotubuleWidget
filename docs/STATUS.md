@@ -1,6 +1,6 @@
 # MicrotubuleWidget: Status and Outstanding Items
 
-**Date:** 2026-12-08 · **Milestone:** M0 done except reference data and plan approval; M2 done on synthetic data; M1 (import and profiles) done except the parts that need reference files
+**Date:** 2026-12-12 · **Milestone:** M0 done except reference data and plan approval; M1–M5 done on synthetic data, except the parts that need reference files
 **Plan:** [PLAN.md](PLAN.md) §5–6 · **V&V:** [VV_PLAN.md](VV_PLAN.md)
 
 ## 1. M0 tasks
@@ -36,7 +36,7 @@ Started ahead of M1 on synthetic data, as planned.
 | T2.1 Ridge filter, threshold [SEG-01] | **Done** | 2D Hessian filter on the focus projection (METHOD §4 step 2 gives the reason); robust automatic threshold with a local relative floor; saturated pixels join the mask |
 | T2.2 Skeleton graph, centrelines [SEG-02] | **Done** | Junctions by crossing number, spur pruning with end markers, branch-labelled junction zones; two-pass sub-pixel centrelines |
 | T2.3 Selection filters [SEG-03 … SEG-10, SEG-13, SEG-14] | **Done** | Per-station crowding, reason order in METHOD §4 step 7. SEG-11 takes a user exclusion mask; the nucleus mask (DAPI) waits for M1 channel roles |
-| T2.4 Manual review [SEG-12] | Not started | GUI, M5 |
+| T2.4 Manual review [SEG-12] | **Done** | `review`: include or exclude segments with reason and reviewer, summaries and expectations recomputed; in the analysis widget (M5) |
 | T3.1–T3.4 Cross-sections, fits, summaries [MET-01 … MET-07] | **Done** | Pixel-centre lateral profiles, axial fits, aligned-profile fit, length-weighted bootstrap summaries |
 | T3.8 Accuracy study [NFR-01, NFR-02] | **Done (synthetic)** | [validation/width_accuracy.md](validation/width_accuracy.md): segment bias ≤ 0.5% for 98–392 nm lateral and 302–901 nm axial; 97.6% of valid segments accepted, 96.5% of defects rejected correctly (18 fields) |
 | CLI `mtwidget analyze` [AUT-01 subset, REP-04] | **Done** | Reads files through PSFWidget, expected width from its theory, writes segment, station, field and centreline CSVs and a run record; exit codes as PSFWidget |
@@ -55,7 +55,7 @@ a T is sometimes not seen (about 3% of crossing segments in the study).
 | T1.2 Processing metadata [IMP-05] | **Partly done** | Processing state from the user, the profile's `[[processing]]` rules, or the metadata, with its source; unknown processing on an enhanced image warns. **Not done:** reading vendor processing parameters (Airyscan strength and 2D/3D, NSPARC, Live-SR, deconvolution records) from CZI/ND2, which needs the reference files to see where they are stored |
 | T1.3 Raw links [IMP-07], hashes [IMP-08] | **Done (synthetic)** | `analyze --raw`: saturation judged on the raw image's detector counts; both files' SHA-256 recorded. A note in the results when saturation was judged on processed data. The raw image must match the processed one voxel for voxel; whether Airyscan, NSPARC, and Live-SR raw files do is checked on the reference set |
 | T1.4 Microtubule profiles [IMP-09] | **Done** | `microtubulewidget.profiles`: strict TOML schema referring to a PSFWidget instrument profile; sample and tube model, roles, processing, pairs, analysis settings, spec limits, tracking. Profile and instrument-profile SHA-256 in the run record (QA-03). The three example profiles validate |
-| T1.5 napari reader [IMP-10] | **Done** | Channels as image layers, named and coloured by role, scaled to the voxel size; loading into the analysis widget follows with the widget (M5). **Tiled analysis [IMP-11]:** not started (Should) |
+| T1.5 napari reader [IMP-10] | **Done** | Channels as image layers, named and coloured by role, scaled to the voxel size; dropping a file on napari opens it in the analysis widget (M5). **Tiled analysis [IMP-11]:** not started (Should) |
 | Command line | **Done** | `mtwidget info` (series, metadata with sources, roles, processing, readiness) and `analyze` with `--profile`, `--tubulin`/`--nucleus`/`--actin`, `--processing`, `--raw` |
 | Nucleus exclusion [SEG-11] | **Done** | From the DAPI channel when the profile sets `exclude_nucleus` |
 
@@ -95,13 +95,30 @@ real pair is seen on the reference set.
 | T6.4 Reports [REP-01 … REP-07] | **Done** | `report` package on PSFWidget's report blocks and renderers: field, pair, trend, comparison, and audit reports in HTML and PDF; XLSX workbooks; file-name templates; no overwriting; branding. PSFWidget's renderers sign the footer "by PSFWidget"; MicrotubuleWidget's name and version are prefixed (upstream request 3). Not yet reviewed by the facility (VAL-09) |
 | T6.5 Automation [AUT-02, AUT-03], GLP [QA-02 … QA-05] | **Done** | `automation` package: TOML configuration, watch folders with pairing and orphans, per-pattern metadata overrides, trend and backup jobs on PSFWidget's schedules, status and alert files, lock, run log; `glp`: approve (revisions) and verify, `selftest` (IQ/OQ record). Each file is processed by the same code as `analyze` and `pair` |
 
-## 7. Test summary
+## 7. M5 (napari GUI)
 
-241 tests; the full suite takes about 5 minutes. Requirement-tagged tests
+| Task | Status | Notes |
+|---|---|---|
+| T7.1 Microtubule analysis widget [UI-01, UI-05, SEG-11, SEG-12] | **Done** | `napari.session.FieldSession` (Qt-free) runs `mtwidget analyze`; the widget adds file, series, profile, raw file, metadata table with overrides, channel roles, settings, drawn exclusion regions, 3D segment paths coloured by status, segment table and detail figure, review, record, reports, approval. Work runs in worker threads |
+| T7.2 Modality comparison widget [UI-02] | **Done** | `PairSession` runs `mtwidget pair`: suggested pair rule, unpaired option, registered overlay or side by side, matched segments, ratio plot, record, report |
+| T7.3 Tracking widget [UI-03] | **Done** | `TrackingSession` and PSFWidget's chart: configurations and pairs with their Westgard state, hover and click, exclusions, events with new limits, chart export |
+| T7.4 Profile editor [UI-04] | **Done** | TOML text with template, validation (with the instrument profile) before saving |
+| T7.5 Sample data, reader [UI-06, IMP-10] | **Done** | Synthetic field under *File → Open Sample*; a dropped file opens in the analysis widget |
+| T7.6 GUI tests | **Done** | pytest-qt on a virtual display in a separate CI job (`gui`), GUI coverage gate 85% (`tests/gui-coverage.toml`); now 89% |
+
+Not yet done: the GUI script with the facility's users (VAL-08), Windows
+GUI runs in CI (PSFWidget's job shows the runner's OpenGL problem), and
+linked cameras between the two images of a pair (they are overlaid or placed
+side by side in one view instead).
+
+## 8. Test summary
+
+252 tests (6 of them GUI tests, which need the `gui-test` extra and a
+display); the full suite takes about 6 minutes. Requirement-tagged tests
 now also cover THE-01 … THE-05, CMP-01 … CMP-07, TRK-01 … TRK-06,
-REP-01 … REP-07, AUT-01 … AUT-03, QA-01, QA-02, and QA-05.
+REP-01 … REP-07, AUT-01 … AUT-03, QA-01, QA-02, QA-05, and UI-01 … UI-06.
 
-## 8. Outstanding and waiting on whom
+## 9. Outstanding and waiting on whom
 
 | Item | Waiting on |
 |---|---|
@@ -111,8 +128,9 @@ REP-01 … REP-07, AUT-01 … AUT-03, QA-01, QA-02, and QA-05.
 | Upstream PSFWidget requests (read-only database, now worked around with a snapshot; series dialog) | PSFWidget maintainers |
 | Where CZI/ND2 files store SR processing parameters (T1.2), and whether raw and processed files match voxel for voxel (T1.3) | Reference files (T0.3) |
 
-## 9. Next
+## 10. Next
 
-M4a (results database and tracking) and M4b (reports) are done. Next is
-M4c (automation and GLP), then M5 (napari GUI). When the reference files arrive: M1 golden fixtures per format,
+M4 and M5 are done. Next is M6: the Python API and its reference (UI-07),
+the manual checked against the software, release packaging, and the
+validation documents. When the reference files arrive: M1 golden fixtures per format,
 vendor processing metadata, raw-link checks, and the first look at real data.

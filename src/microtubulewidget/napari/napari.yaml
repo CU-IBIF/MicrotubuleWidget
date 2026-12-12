@@ -2,10 +2,38 @@ name: microtubulewidget
 display_name: MicrotubuleWidget
 contributions:
   commands:
+    - id: microtubulewidget.analysis
+      title: Microtubule analysis
+      python_name: microtubulewidget.napari.analysis_widget:AnalysisWidget
+    - id: microtubulewidget.comparison
+      title: Modality comparison
+      python_name: microtubulewidget.napari.comparison_widget:ComparisonWidget
+    - id: microtubulewidget.tracking
+      title: Microtubule tracking (Levey-Jennings)
+      python_name: microtubulewidget.napari.tracking_widget:TrackingWidget
+    - id: microtubulewidget.profile_editor
+      title: Microtubule profile editor
+      python_name: microtubulewidget.napari.profile_editor:ProfileEditor
     - id: microtubulewidget.get_reader
-      title: Open a cell stack for microtubule analysis
+      title: Open a cell stack in microtubule analysis
       python_name: microtubulewidget.napari.reader:get_reader
+    - id: microtubulewidget.sample_field
+      title: Synthetic microtubule field
+      python_name: microtubulewidget.napari.sample:microtubule_field
   readers:
     - command: microtubulewidget.get_reader
       filename_patterns: ["*.nd2", "*.lif", "*.czi", "*.tif", "*.tiff"]
       accepts_directories: false
+  widgets:
+    - command: microtubulewidget.analysis
+      display_name: Microtubule analysis
+    - command: microtubulewidget.comparison
+      display_name: Modality comparison
+    - command: microtubulewidget.tracking
+      display_name: Microtubule tracking (Levey-Jennings)
+    - command: microtubulewidget.profile_editor
+      display_name: Microtubule profile editor
+  sample_data:
+    - command: microtubulewidget.sample_field
+      key: microtubules
+      display_name: Synthetic microtubule field (confocal, NA 1.4)

@@ -53,6 +53,9 @@ REASONS = (
 
 Saturation comes first: it makes the signal unusable and must be reported (SEG-07)."""
 
+EXCLUDED_BY_REVIEWER = "excluded_by_reviewer"
+"""Status of a segment a reviewer excluded by hand (SEG-12); not an automatic reason."""
+
 NOT_EVALUATED = "NOT EVALUATED"
 EVALUATED = "EVALUATED"
 SATURATION_WARNING_FRACTION = 0.001
@@ -74,6 +77,8 @@ class SegmentResult:
     status: str
     """:data:`ACCEPTED` or one of :data:`REASONS`."""
     sbr: float
+    review: str = ""
+    """The reviewer's decision, if the status was set by hand (SEG-12)."""
 
     @property
     def accepted(self) -> bool:
@@ -122,7 +127,10 @@ class FieldResult:
     def counts(self) -> dict[str, int]:
         """Return the number of segments per status, accepted first, then reasons (SEG-13)."""
         tally = Counter(s.status for s in self.segments)
-        return {key: tally.get(key, 0) for key in (ACCEPTED, *REASONS)}
+        keys = (ACCEPTED, *REASONS, EXCLUDED_BY_REVIEWER)
+        return {
+            key: tally.get(key, 0) for key in keys if key != EXCLUDED_BY_REVIEWER or tally[key]
+        }
 
 
 def detector_saturation(
@@ -221,6 +229,52 @@ def select_segments(
     )
 
 
+def field_summaries(
+    segments: tuple[SegmentResult, ...] | list[SegmentResult],
+    settings: AnalysisSettings,
+    tube: TubeModel,
+) -> tuple[Summary | None, Summary | None, float, str, str | None]:
+    """Field widths over the accepted segments, the status, and why not evaluated.
+
+    Returns
+    -------
+    lateral, axial, corrected, status, shortfall
+        Summaries (``None`` without accepted segments), the corrected lateral
+        width (MET-08), :data:`EVALUATED` or :data:`NOT_EVALUATED`, and the
+        SEG-14 warning when there is too little to evaluate.
+    """
+    accepted = [s for s in segments if s.accepted]
+    weights = [s.length_um for s in accepted] if settings.length_weighted else None
+    lateral_summary = axial_summary = None
+    corrected = math.nan
+    if accepted:
+        lateral_summary = summarise(
+            [s.measurement.lateral_fwhm_nm for s in accepted],
+            weights,
+            draws=settings.bootstrap_draws,
+            seed=settings.seed,
+        )
+        axial_summary = summarise(
+            [s.measurement.axial_fwhm_nm for s in accepted],
+            weights,
+            draws=settings.bootstrap_draws,
+            seed=settings.seed,
+        )
+        corrected = corrected_fwhm_nm(lateral_summary.mean, tube)
+    total = sum(s.length_um for s in accepted)
+    if len(accepted) < settings.min_segments or total < settings.min_length_total_um:
+        return (
+            lateral_summary,
+            axial_summary,
+            corrected,
+            NOT_EVALUATED,
+            f"{len(accepted)} accepted segments, {total:.1f} µm: at least "
+            f"{settings.min_segments} segments and {settings.min_length_total_um:g} µm are "
+            "needed for field widths (SEG-14)",
+        )
+    return lateral_summary, axial_summary, corrected, EVALUATED, None
+
+
 def analyze_volume(
     volume: NDArray[np.generic],
     voxel_size_um: tuple[float, float, float],
@@ -303,34 +357,10 @@ def analyze_volume(
     depth_um = (volume.shape[0] - 1) * vz
     segments = select_segments(measurements, settings, expected_fwhm_um, depth_um)
 
-    accepted = [s for s in segments if s.accepted]
-    weights = [s.length_um for s in accepted] if settings.length_weighted else None
-    lateral_summary = axial_summary = None
-    corrected = math.nan
-    warnings: list[str] = []
-    if accepted:
-        lateral_summary = summarise(
-            [s.measurement.lateral_fwhm_nm for s in accepted],
-            weights,
-            draws=settings.bootstrap_draws,
-            seed=settings.seed,
-        )
-        axial_summary = summarise(
-            [s.measurement.axial_fwhm_nm for s in accepted],
-            weights,
-            draws=settings.bootstrap_draws,
-            seed=settings.seed,
-        )
-        corrected = corrected_fwhm_nm(lateral_summary.mean, tube)
-    total = sum(s.length_um for s in accepted)
-    status = EVALUATED
-    if len(accepted) < settings.min_segments or total < settings.min_length_total_um:
-        status = NOT_EVALUATED
-        warnings.append(
-            f"{len(accepted)} accepted segments, {total:.1f} µm: at least "
-            f"{settings.min_segments} segments and {settings.min_length_total_um:g} µm are "
-            "needed for field widths (SEG-14)"
-        )
+    lateral_summary, axial_summary, corrected, status, shortfall = field_summaries(
+        segments, settings, tube
+    )
+    warnings: list[str] = [] if shortfall is None else [shortfall]
     if saturated_fraction > SATURATION_WARNING_FRACTION:
         warnings.append(
             f"{100 * saturated_fraction:.2f}% of voxels are saturated (above "
@@ -371,11 +401,13 @@ def analyze_volume(
 __all__ = [
     "ACCEPTED",
     "EVALUATED",
+    "EXCLUDED_BY_REVIEWER",
     "NOT_EVALUATED",
     "REASONS",
     "FieldResult",
     "SegmentResult",
     "analyze_volume",
     "detector_saturation",
+    "field_summaries",
     "select_segments",
 ]

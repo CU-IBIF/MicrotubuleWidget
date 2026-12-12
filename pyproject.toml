@@ -52,13 +52,20 @@ reports = [
     "openpyxl>=3.1",
     "reportlab>=4.0",
 ]
+# The napari dock widgets (UI-01 … UI-06); they show figures and reports.
 napari = [
     "napari[pyside6]>=0.5",
+    "microtubulewidget[reports]",
 ]
 test = [
     "microtubulewidget[reports]",
     "pytest>=8.0",
     "pytest-cov>=5.0",
+]
+# The GUI tests (a display is needed: xvfb-run on a headless Linux machine).
+gui-test = [
+    "microtubulewidget[napari,test]",
+    "pytest-qt>=4.4",
 ]
 dev = [
     "microtubulewidget[test]",
@@ -122,6 +129,23 @@ mypy_path = "src"
 module = ["skimage", "skimage.*", "openpyxl", "openpyxl.*"]
 ignore_missing_imports = true
 
+[[tool.mypy.overrides]]
+# The GUI dependencies are optional and are not type-checked: napari's own types
+# are incomplete, and qtpy is typed only when a Qt binding is installed.
+module = [
+    "napari", "napari.*", "npe2", "npe2.*", "qtpy", "qtpy.*", "pytestqt", "pytestqt.*",
+    "vispy", "vispy.*", "superqt", "superqt.*", "magicgui", "magicgui.*",
+    "pdoc", "pdoc.*",
+]
+ignore_missing_imports = true
+follow_imports = "skip"
+follow_untyped_imports = false
+
+[[tool.mypy.overrides]]
+# Without a Qt binding, QWidget is Any to the type checker.
+module = ["microtubulewidget.napari.*"]
+disallow_subclassing_any = false
+
 # ---------------------------------------------------------------- pytest
 [tool.pytest.ini_options]
 minversion = "8.0"
@@ -129,12 +153,26 @@ testpaths = ["tests"]
 pythonpath = ["tools", "tests"]
 addopts = ["-ra", "--strict-markers", "--strict-config", "--import-mode=importlib"]
 xfail_strict = true
-filterwarnings = ["error"]
+filterwarnings = [
+    "error",
+    # napari and its dependencies (GUI tests only); not MicrotubuleWidget's code.
+    "ignore::DeprecationWarning:pydantic.*",
+    "ignore:.*is deprecated.*Pydantic V2:DeprecationWarning",
+    "ignore::DeprecationWarning:napari.*",
+    "ignore::DeprecationWarning:vispy.*",
+    "ignore::DeprecationWarning:npe2.*",
+    "ignore::DeprecationWarning:pint.*",
+    "ignore::FutureWarning:napari.*",
+]
 
 # ---------------------------------------------------------------- coverage
 [tool.coverage.run]
 source = ["microtubulewidget"]
 branch = true
+# The Qt widgets are measured by the GUI job (tests/gui-coverage.toml), which
+# has napari and a display; their logic lives in modules measured here.
+omit = ["*/microtubulewidget/napari/*_widget.py", "*/microtubulewidget/napari/_common.py",
+        "*/microtubulewidget/napari/profile_editor.py"]
 
 [tool.coverage.report]
 fail_under = 85  # NFR-10

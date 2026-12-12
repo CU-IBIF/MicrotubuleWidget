@@ -100,96 +100,120 @@ Follow the [acquisition SOP](ACQUISITION_SOP.md). In short:
 
 ## 4. The napari GUI
 
-Start `napari` and open *Plugins → MicrotubuleWidget*. There are four
-widgets: **Microtubule analysis**, **Modality comparison**, **Microtubule
-tracking**, and **Microtubule profile editor**. *File → Open Sample →
-MicrotubuleWidget* opens a synthetic field with known widths for practice
-[UI-06].
+Install with the `napari` extra (section 2), start `napari`, and open
+*Plugins → MicrotubuleWidget*. There are four widgets: **Microtubule
+analysis**, **Modality comparison**, **Microtubule tracking**, and
+**Microtubule profile editor**. *File → Open Sample → MicrotubuleWidget*
+opens a synthetic field (14 single microtubules and 2 bundles) for practice
+[UI-06]. Dropping a microscope file on napari opens it in the analysis widget
+[IMP-10].
+
+The widgets run the same code as the command line (`mtwidget analyze`,
+`compare`, `report`, `approve`), so a result is the same whichever way it was
+made. Long steps (opening, analysing, comparing, recording, reports) run in a
+worker thread: a progress bar is shown and napari stays responsive [UI-05].
+The widgets add, update, and remove only their own layers, and leave other
+layers alone [DEF-01].
 
 ### 4.1 Microtubule analysis [UI-01]
 
-**Load.** Drag a file onto napari or use *Browse*. A file with several
-series shows the series dialog (as in PSFWidget) [IMP-02]. Choose a
-**profile**; without one, every required value must come from the file or be
-typed in.
+The widget is a column of numbered boxes, used from top to bottom.
 
-**Channels.** The tubulin channel is chosen from the profile's role, else
-from the emission wavelength (500–540 nm) or the name [IMP-03]. Check it in
-the *Channels* box; optionally pick the DAPI channel for the nucleus mask.
+**1. File.** Type or *Browse…* for the image file and, optionally, a
+microtubule (or instrument) **profile**, the **raw file** of processed SR data
+(saturation is then judged on it, IMP-07), and a PSFWidget **results
+database** for the bead link (THE-05). *Open* reads the file; a file with
+several series shows the series dialog [IMP-02], and *Change…* picks another
+series. The channels appear as image layers at their physical voxel size, the
+tubulin channel green and the nucleus blue. An empty `exclusion regions`
+shapes layer is added on top.
 
-**Metadata and processing.** The table lists voxel size, NA, refractive
-indices, wavelengths, pinhole, modality, SR mode, and **processing** (e.g.
-"Airyscan 3D, strength 4.5" or "NSPARC + Richardson-Lucy 20 it."). Values you
-change are shown in **bold orange**; missing required values in *italic
-red*. The *Origin* column says whether a value came from the file, the
-profile, or you [IMP-05, IMP-06]. For processed SR data, set *Raw file* to
-the unprocessed acquisition so saturation is judged on it [IMP-07].
+**2. Metadata and channels.** *Tubulin* and *Nucleus* choose the channel
+roles; "by profile" uses the profile's roles, else the emission wavelength
+(500–540 nm for tubulin) or the channel name [IMP-03]. The table lists voxel
+size, NA, immersion and sample indices, wavelengths, pinhole, modality, SR
+mode, and processing. Edit a value to override it: overrides are shown in
+**bold orange**, missing required values in *italic red*, and the *Origin*
+column says whether a value came from the file, the profile, or you [IMP-05,
+IMP-06]. Clear a cell to remove the override. The line below the table lists
+what is still missing; *Analyse* is enabled once nothing is.
 
-**Settings.** The defaults come from the profile. The most used:
+**3. Analyse.** Optional settings are typed as `name=value` pairs (for example
+`min_snr=5 min_segments=8`), with the names of the profile's `[analysis]`
+table (section 5), as for `--setting`; an unknown name is refused. The
+profile gives the rest. To leave out an area, such as a cell edge or debris, draw rectangles or
+polygons on the `exclusion regions` layer first: a region applies to every
+plane, its stations are not measured, and it is recorded with the inputs of
+the result [SEG-11]. Click *Analyse*.
 
-| Setting | Default | Effect |
-|---|---|---|
-| Threshold | auto | Ridge response threshold for segmentation; lower finds more, fainter filaments |
-| Min. length | 1.0 µm | Shortest segment measured |
-| Isolation | 3 × expected width | Minimum distance to the next filament |
-| Max. tilt | 10° | Steeper segments are rejected |
-| Bundle factor | 1.6 | Segments brighter than this × the median are treated as bundles |
-| Exclude nucleus | on (if DAPI chosen) | Ignores filaments over the nucleus |
+**4. Results and review.** The summary gives the field status, the counts of
+segments by reason (section 7.2), the lateral and axial field widths (mean
+with 95% CI, median, IQR), the corrected width, the expected width, the spec
+checks, and any warnings. The `segments` layer draws every centreline in 3D:
+accepted green, rejected red, reviewed by hand orange; hover to see a
+segment's number, status, and width. The table lists the segments. Click a
+segment in the viewer or select rows in the table to see its detail figure:
+the aligned cross-section with its fit, and the widths along the segment.
+*3D view* switches napari to 3D.
 
-**Analyse.** Click *Analyse*. Progress is shown; napari stays responsive
-[UI-05]. Layers appear:
+To overrule the automatic selection, select segments, type a **reason** and
+your name, and press *Exclude selected* or *Include selected* [SEG-12]. Only a
+measured segment can be included. The summaries, status, expectations, and
+warnings are recomputed at once, and each decision is kept with the segment
+("excluded by WHO: reason (was STATUS)"). *Undo review* returns to the
+automatic result.
 
-- `segments: accepted` (green) and `segments: rejected` (red; hover to see the
-  reason), in 2D and 3D;
-- `junctions` (small yellow points);
-- `masks` (nucleus, user regions; hidden by default).
+**5. Record and report.** *Record in database* adds the (reviewed) field to
+the results database of section 9; the same unreviewed file is not recorded
+twice. *Write report* writes the field report (HTML, and PDF or XLSX if
+ticked) to the report folder, with the database's tracking history if a
+database is set (section 10).
 
-**Review.** Click a segment to see, in the *Segment* panel: its stations, an
-example lateral and axial cross-section with the fit, the aligned average
-profile, its width ± SE, SNR, and integrated intensity. Select segments and
-press *Exclude…* or *Include…* (reason and your name required); summaries and
-status are recomputed [SEG-12]. Draw a shape on the `user regions` layer to
-exclude an area [SEG-11].
-
-**Results.** The *Results* tab shows counts by rejection reason, lateral and
-axial field widths (mean, 95% CI, median, IQR), the width histograms,
-measured/predicted and measured/bead-predicted ratios, spec checks, and the
-status.
-
-**Record, report, approve.** *Record* writes the session to the database;
-*Report* writes HTML/PDF/CSV/XLSX to the configured folder; *Approve…*
-signs the report (section 12).
+**6. Review and approval.** Choose a written report, give the meaning of the
+signature and an optional comment, and press *Approve* or *Reject*; *Check
+signature* verifies an existing signature (section 12) [QA-02].
 
 ### 4.2 Modality comparison [UI-02]
 
-1. Load the confocal image and the SR image (or a file containing both as
-   series). If the folder holds candidate partners, the widget proposes the
-   pair by stage position and time [CMP-01]; confirm or change it.
-2. *Analyse pair*: both images are analysed (or existing analyses reused),
-   registered, and segments matched [CMP-02, CMP-03].
-3. View: side by side with linked cameras, or as an overlay (confocal
-   magenta, SR green); matched segments share a colour; the registration
-   shift and residual are shown.
-4. The *Ratios* plot shows each matched segment's confocal width against its
-   SR width, with the line of equal width and the median improvement factor.
-   Click a point to highlight the segment in both images.
-5. *Results*: improvement factor lateral and axial with 95% CI, number of
-   matched segments, paired test, bleaching check, predicted improvement.
-6. *Record* and *Report* write the pair results and the pair report.
+1. **Images of one field.** Give the reference (e.g. confocal) and enhanced
+   (e.g. Airyscan) files, a profile, and *Open both*. Both are shown, the
+   reference magenta and the enhanced image green.
+2. **Metadata.** Choose *Image* (reference or enhanced) to see and override
+   that image's metadata, as in section 4.1.
+3. **Compare.** The widget shows the profile's pair rule that fits the two
+   images (by modality, SR mode, and processing) and lets you choose another
+   [CMP-01]. Tick *unpaired* when the images are not of the same field: only
+   the field means are then compared [CMP-05]. *Compare* analyses both images,
+   registers them, and matches their segments [CMP-02, CMP-03].
+4. **Results.** The enhanced image is shifted by the registration, so the two
+   overlay; tick *side by side* to place it to the right instead. Matched
+   segments are drawn in the colour of their image (magenta or green) and
+   unmatched ones grey. The summary gives the lateral and axial improvement factors with 95%
+   CI, the number of matched segments, the paired test, the bleaching check,
+   and the predicted improvement; the ratio plot shows each matched segment's
+   reference width against its enhanced width, with the line of equal width.
+5. **Record and report.** *Record pair in database* stores both fields and the
+   pair; *Write report* writes the pair report.
 
 ### 4.3 Microtubule tracking [UI-03]
 
-As PSFWidget's tracking widget: configurations (and pairs) with their latest
-status; a Levey-Jennings chart per metric with hover details; exclusions and
-re-inclusions with a reason; events (service, slide change, processing
-change) with optional new limits; chart export.
+Give the results database (and optionally a profile, for its spec limits) and
+press *Load*. The list shows every configuration (instrument, objective,
+channel, modality, SR mode, processing) and every pair of configurations,
+with its number of results and its worst current Westgard state. Choose one
+and a **metric** to see its Levey-Jennings chart (as PSFWidget's). Hover over
+a point to see the result, click to select it, and *Exclude selected* or
+*Include selected* with a reason [TRK-03]. *Add event now* records a service,
+slide change, processing change, or other event, optionally starting new
+control limits [TRK-05]. *Save chart…* writes the chart as PNG, SVG, or PDF.
 
 ### 4.4 Microtubule profile editor [UI-04]
 
-Forms for the sample, channel roles, processing presets, settings, modality
-pairs, spec limits, and tracking; the referenced PSFWidget profile is shown
-read-only (edit it with PSFWidget's editor). Only a valid profile can be
-saved.
+The editor shows a profile as TOML text. *New* starts from a commented
+template, *Open…* reads a profile, *Check* validates it (including the
+instrument profile it refers to) and summarises it, and *Save* or *Save as…*
+write it, but only when it is valid; an invalid profile is never saved. The
+instrument profile is edited with PSFWidget's editor.
 
 ## 5. Microtubule profiles
 
@@ -284,7 +308,7 @@ mtwidget approve results/2027/.../report.pdf --meaning reviewed --db mt.sqlite
 mtwidget selftest --out iqoq/
 ```
 
-Available now (M1–M4): `info`, `analyze`, `pair` (with `--report` and
+Available now (M1–M5): `info`, `analyze`, `pair` (with `--report` and
 `--xlsx`), `track` (list, status, chart, event, exclude, include, export,
 backup, import, audit), `compare`, `report` (trend, comparison, audit),
 `run`, `watch`, `check-config`, `approve`, `verify`, and `selftest`.

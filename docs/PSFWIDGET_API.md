@@ -9,7 +9,7 @@ PSFWidget defines as the modules listed in its `tools/build_api_docs.py`
 name without a leading underscore. `tests/test_compat.py` checks that every
 module and name listed under *Used now* is still there.
 
-## Used now (M1–M4)
+## Used now (M1–M5)
 
 | Module | Names | Used for |
 |---|---|---|
@@ -32,6 +32,13 @@ module and name listed under *Used now* is still there.
 | `psfwidget.analysis` | `saturation_level`, `inferred_saturation` | Detector saturation level of the stack and of a linked raw image (SEG-07, IMP-07), read the same way as for beads |
 | `psfwidget.io` | `read_stack`, `list_series`, `parse_assignments`, `ImageStack.with_metadata`, `AcquisitionMetadata`, `ChannelMetadata`, `Sourced`, `Modality`, `InvalidMetadataError`, `UnsupportedFileError` | Reading files and series (IMP-01, IMP-02), `--set` overrides, metadata with sources (IMP-04, IMP-06), role emission and mountant RI from the microtubule profile, exit codes |
 | `psfwidget.profiles` | `load_profile`, `InstrumentProfile`, `ChannelPreset.matches`, `ProfileError` | The instrument profile a microtubule profile refers to (IMP-09); channel roles by preset (IMP-03) |
+| `psfwidget.napari.session` | `AnalysisSession.metadata_rows`, `MetadataRow` | The GUI's metadata table: PSFWidget's rows (values, origins, required), less the bead values, with only the tubulin channel's optics required (UI-01). The module is Qt-free |
+| `psfwidget.tracking.chart` | `render` | The tracking widget's interactive chart: points and their positions for hover and click (UI-03) |
+
+**Not public, used softly:** `psfwidget.napari._compat.guard_layer_list`,
+PSFWidget's work-around for napari's layer list (DEF-01), is called when it is
+there and skipped when it is not (`napari._common.guard_layers`), so a
+PSFWidget without it cannot break MicrotubuleWidget.
 
 `ImageStack.problems()` is used, but only its reasons that concern the
 measured channel are kept (`acquisition.analysis_problems`): PSFWidget asks
@@ -49,7 +56,7 @@ the user's database untouched, so `beadlink.snapshot` opens it with SQLite
 
 | Milestone | Module | Names | Public? |
 |---|---|---|---|
-| M5 GUI | `psfwidget.napari` series dialog | — | **No** (Qt widgets are not in PSFWidget's API). Upstream request, or a small dialog of our own |
+| M5 GUI | `psfwidget.napari` series dialog | Not used: Qt widgets are not in PSFWidget's API, so MicrotubuleWidget has a small dialog of its own (`napari._common.choose_series`); upstream request 2 stands | **No** |
 | M2 synthetic | `psfwidget.synthetic` | — | Yes, but its camera is coupled to bead rendering; MicrotubuleWidget keeps an equivalent `CameraSpec` |
 | M4 tracking | `psfwidget.tracking.merge` | Not used: its merge is tied to PSFWidget's schema, so `ResultsStore.merge` is MicrotubuleWidget's own (by UUID, idempotent) | Yes |
 | M4 reports | `psfwidget.report.document`, `.publish`, `.paths`, `.status` | Report model, HTML/PDF rendering, path templates, status | Yes |

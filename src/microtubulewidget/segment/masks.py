@@ -4,9 +4,14 @@ Nuclei are found in the DAPI channel: the stack is projected to its maximum
 along z, smoothed by 0.5 µm, thresholded with Otsu's method, holes are filled
 and objects smaller than 10 µm² dropped, and the mask is dilated by a margin,
 because microtubules over the nucleus lie at another height and are crowded.
+
+User regions are polygons drawn in the GUI, in ``(y, x)`` pixels; they apply to
+every plane of the stack.
 """
 
 from __future__ import annotations
+
+from collections.abc import Sequence
 
 import numpy as np
 from numpy.typing import NDArray
@@ -46,4 +51,23 @@ def nucleus_mask(
     return np.asarray(mask, dtype=np.bool_)
 
 
-__all__ = ["MIN_NUCLEUS_AREA_UM2", "nucleus_mask"]
+def region_mask(
+    shape: tuple[int, int], polygons: Sequence[NDArray[np.floating] | Sequence[Sequence[float]]]
+) -> NDArray[np.bool_]:
+    """Return a 2D ``(y, x)`` mask of user-drawn polygons with vertices in ``(y, x)`` pixels.
+
+    Polygons with fewer than three vertices are ignored.
+    """
+    from skimage.draw import polygon2mask
+
+    mask = np.zeros(shape, dtype=np.bool_)
+    for polygon in polygons:
+        vertices = np.asarray(polygon, dtype=np.float64)
+        if vertices.ndim != 2 or vertices.shape[1] != 2:
+            raise ValueError("each region must be a list of (y, x) vertices")
+        if len(vertices) >= 3:
+            mask |= polygon2mask(shape, vertices)  # type: ignore[no-untyped-call]
+    return mask
+
+
+__all__ = ["MIN_NUCLEUS_AREA_UM2", "nucleus_mask", "region_mask"]

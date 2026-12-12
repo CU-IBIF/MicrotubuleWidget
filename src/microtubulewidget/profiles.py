@@ -458,6 +458,68 @@ def load_microtubule_profile(path: str | Path) -> MicrotubuleProfile:
     )
 
 
+def parse_profile_text(
+    text: str, base_dir: str | Path, name: str = "profile"
+) -> MicrotubuleProfile:
+    """Check the text of a profile, as the profile editor does before saving (UI-04).
+
+    Raises
+    ------
+    MicrotubuleProfileError
+        If it is not valid TOML or not a valid profile.
+    """
+    raw = text.encode("utf-8")
+    try:
+        data = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as exc:
+        raise MicrotubuleProfileError(f"{name}: not valid TOML: {exc}") from exc
+    return parse_profile(
+        data, Path(base_dir).resolve(), name, sha256=hashlib.sha256(raw).hexdigest()
+    )
+
+
+PROFILE_TEMPLATE = """# Microtubule profile: see the user manual, section 5.
+[profile]
+id = "my-scope-mt"
+psf_profile = "my-scope.toml"          # PSFWidget instrument profile, relative to this file
+
+[sample]
+product = "BPAE prepared slide"
+mountant_ri = 1.46
+tube_inner_nm = 12.5
+tube_outer_nm = 30.0
+
+[roles]
+tubulin = { channel = "green", emission_nm = 515 }   # BODIPY FL
+nucleus = { channel = "blue" }                       # DAPI
+
+[[processing]]
+id = "raw"
+match = { enhancement = "none" }
+
+[[processing]]
+id = "sr"
+match = { enhancement = "Airyscan" }
+raw_required = true
+
+[[pair]]
+id = "confocal-vs-sr"
+reference = { modality = "confocal", processing = "raw", pinhole_airy = 1.0 }
+enhanced = { processing = "sr" }
+max_time_min = 10
+
+[analysis]
+exclude_nucleus = true
+
+[spec]
+# lateral_width_nm_max = 260
+
+[tracking]
+baseline_sessions = 20
+"""
+"""A starting point for a new profile (UI-04)."""
+
+
 def is_microtubule_profile(path: str | Path) -> bool:
     """Whether a TOML file is a microtubule profile (it has ``profile.psf_profile``)."""
     try:
@@ -470,6 +532,7 @@ def is_microtubule_profile(path: str | Path) -> bool:
 
 __all__ = [
     "NONE_ENHANCEMENT",
+    "PROFILE_TEMPLATE",
     "ROLES",
     "SPEC_KEYS",
     "MicrotubuleProfile",
@@ -481,4 +544,5 @@ __all__ = [
     "is_microtubule_profile",
     "load_microtubule_profile",
     "parse_profile",
+    "parse_profile_text",
 ]

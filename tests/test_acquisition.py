@@ -216,3 +216,18 @@ def test_nucleus_mask() -> None:
     assert no_margin.sum() < mask.sum()
     with pytest.raises(ValueError, match="positive"):
         nucleus_mask(volume, 0.0)
+
+
+@pytest.mark.req("SEG-11")
+def test_region_mask() -> None:
+    from microtubulewidget.segment.masks import region_mask
+
+    square = [[10, 10], [10, 30], [30, 30], [30, 10]]
+    mask = region_mask((50, 60), [square, [[0, 0], [5, 5]]])  # a line is ignored
+    assert mask[20, 20]
+    assert not mask[40, 40]
+    assert not mask[2, 2]
+    assert 300 < mask.sum() < 500
+    assert not region_mask((5, 5), []).any()
+    with pytest.raises(ValueError, match="vertices"):
+        region_mask((5, 5), [[[0, 0, 0], [1, 1, 1], [2, 0, 0]]])

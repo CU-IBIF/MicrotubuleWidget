@@ -2,6 +2,36 @@
 
 ## Unreleased
 
+### M5 (napari GUI)
+
+- **Microtubule analysis** widget (UI-01): file, series, profile, raw file,
+  and PSFWidget database; channel roles; metadata table with overrides in
+  bold orange and missing values in italic red; settings; drawn exclusion
+  regions (SEG-11); segments in 3D coloured by status; segment table and
+  detail figure; manual review with reason and reviewer (SEG-12); record,
+  reports, approval and signature check.
+- **Modality comparison** widget (UI-02): suggested pair rule, unpaired
+  option, registered overlay or side by side, matched segments, ratio plot,
+  record, report.
+- **Microtubule tracking** widget (UI-03): configurations and pairs with
+  their Westgard state, interactive Levey-Jennings charts, exclusions,
+  events, chart export.
+- **Microtubule profile editor** (UI-04): template, validation, no saving of
+  an invalid profile.
+- Long steps run in worker threads (UI-05); synthetic sample field under
+  *File → Open Sample* (UI-06); a dropped file opens in the analysis widget.
+- `review` module: include or exclude segments and recompute the field;
+  segments excluded by hand have the status `excluded_by_reviewer`.
+- Qt-free sessions (`napari.session`, `napari.tracking_session`) hold the
+  GUI's logic and run the same code as the command line.
+- `segment.masks.region_mask` and `cli.analyse(args, regions)`: polygons not
+  to measure, recorded with the inputs as `excluded_regions_yx_px`.
+- `gui-test` extra and a GUI job in CI (pytest-qt on a virtual display, own
+  coverage gate).
+- Fixed: with `settle_seconds = 0`, a watched file stamped a few
+  milliseconds ahead of the clock was skipped as "still being written"
+  (Windows, Python 3.12).
+
 ### M4c (automation and GLP)
 
 - `mtwidget run`, `watch`, and `check-config` with a TOML automation

@@ -53,7 +53,7 @@ from microtubulewidget.profiles import (
     is_microtubule_profile,
     load_microtubule_profile,
 )
-from microtubulewidget.segment.masks import nucleus_mask
+from microtubulewidget.segment.masks import nucleus_mask, region_mask
 from microtubulewidget.settings import AnalysisSettings
 from microtubulewidget.theory import TubeModel, expected_width_um
 from microtubulewidget.theory.predict import predict_width
@@ -628,8 +628,14 @@ class Analysed:
     """Notes of the prediction before the bead link, to evaluate a reviewed result again."""
 
 
-def analyse(args: argparse.Namespace) -> Analysed | int:
-    """Open, check, and analyse one field; an exit code if it is not ready."""
+def analyse(
+    args: argparse.Namespace, regions: Sequence[Sequence[Sequence[float]]] = ()
+) -> Analysed | int:
+    """Open, check, and analyse one field; an exit code if it is not ready.
+
+    ``regions`` are polygons with ``(y, x)`` pixel vertices not to measure, as drawn
+    in the GUI (SEG-11); they are recorded with the inputs.
+    """
     expected = parse_expected(args.expected) if args.expected else None
     opened = open_field(args)
     settings = parse_settings(args.settings, opened.profile.settings if opened.profile else None)
@@ -670,6 +676,9 @@ def analyse(args: argparse.Namespace) -> Analysed | int:
                 voxel[1],
                 opened.profile.nucleus_margin_um,
             )
+    if regions:
+        drawn = region_mask((volume.shape[-2], volume.shape[-1]), regions)
+        exclude = drawn if exclude is None else exclude | drawn
     result = analyze_volume(
         volume,
         (voxel[0], voxel[1], voxel[2]),
@@ -706,6 +715,10 @@ def analyse(args: argparse.Namespace) -> Analysed | int:
         },
         "metadata": metadata_summary(stack.metadata),
     }
+    if regions:
+        inputs["excluded_regions_yx_px"] = [
+            [[round(float(v), 2) for v in vertex] for vertex in polygon] for polygon in regions
+        ]
     stem = f"{Path(args.path).stem}_s{args.series}_c{channel}"
     notes = tuple(theory_notes)
     expectations = _expectations(args, opened, result, theory, tube, theory_notes)

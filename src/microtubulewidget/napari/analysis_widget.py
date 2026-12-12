@@ -1,0 +1,761 @@
+"""The microtubule analysis dock widget (UI-01, UI-05, SEG-12).
+
+Open a cell stack, check or override its metadata and channel roles, analyse
+it in a worker thread, review the segments in 2D or 3D (accepted green,
+rejected red, reviewed orange), click a segment to see its cross-section and
+widths, include or exclude segments by hand, then record, report, and sign.
+All logic is in :class:`~microtubulewidget.napari.session.FieldSession`.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from qtpy.QtCore import Qt
+from qtpy.QtWidgets import (
+    QAbstractItemView,
+    QCheckBox,
+    QComboBox,
+    QFormLayout,
+    QGroupBox,
+    QHeaderView,
+    QLabel,
+    QLineEdit,
+    QPlainTextEdit,
+    QProgressBar,
+    QPushButton,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from microtubulewidget.napari._common import (
+    FILE_FILTER,
+    GOOD_COLOUR,
+    MISSING,
+    OVERRIDDEN,
+    RIGHT,
+    Runner,
+    choose_series,
+    guard_layers,
+    path_row,
+    png_pixmap,
+    report_names,
+    row,
+)
+from microtubulewidget.napari.session import FieldSession, SegmentPaths, default_user
+
+SEGMENT_COLUMNS = ("Segment", "Status", "Lateral (nm)", "Axial (nm)", "Length (µm)", "Review")
+DEFAULT_MEANING = "reviewed and approved"
+EDGE_WIDTH_UM = 0.08
+REGIONS_NAME = "exclusion regions"
+
+
+class LayerSet:
+    """Image and segment layers of one widget, updated in place where possible (DEF-01)."""
+
+    def __init__(self, viewer: Any) -> None:
+        self.viewer = viewer
+        self.images: list[Any] = []
+        self.segments: dict[str, Any] = {}
+        self.regions: Any = None
+        """Shapes layer of user-drawn regions not to measure (SEG-11)."""
+
+    def show_images(self, specs: list[Any]) -> None:
+        """Show image layers, reusing the existing ones."""
+        existing = [layer for layer in self.images if layer in self.viewer.layers]
+        layers = []
+        for number, spec in enumerate(specs):
+            layer = existing[number] if number < len(existing) else None
+            if layer is not None and layer.data.ndim == spec.data.ndim:
+                layer.data = spec.data
+                layer.scale = spec.scale
+                layer.translate = spec.translate
+                layer.name = spec.name
+                layer.colormap = spec.colormap
+                layer.reset_contrast_limits_range()
+                layer.contrast_limits = spec.contrast_limits
+            else:
+                if layer is not None:
+                    self.viewer.layers.remove(layer)
+                layer = self.viewer.add_image(
+                    spec.data,
+                    name=spec.name,
+                    scale=spec.scale,
+                    translate=spec.translate,
+                    colormap=spec.colormap,
+                    contrast_limits=spec.contrast_limits,
+                    blending="additive",
+                )
+            layers.append(layer)
+        for layer in existing[len(specs) :]:
+            self.viewer.layers.remove(layer)
+        self.images = layers
+        for layer in [self.regions, *self.segments.values()]:  # keep these above the images
+            if layer is not None and layer in self.viewer.layers:
+                self.viewer.layers.move(self.viewer.layers.index(layer), len(self.viewer.layers))
+        self.viewer.reset_view()
+
+    def show_segments(self, spec: SegmentPaths, key: str = "segments") -> Any:
+        """Show centrelines as paths, replacing the layer of the same key."""
+        old = self.segments.get(key)
+        if old is not None and old in self.viewer.layers:
+            self.viewer.layers.remove(old)
+        layer = self.viewer.add_shapes(
+            spec.paths or None,
+            ndim=3,
+            shape_type="path",
+            edge_color=spec.colours or "red",
+            edge_width=EDGE_WIDTH_UM,
+            features=spec.features if spec.paths else None,
+            translate=spec.translate,
+            name=spec.name,
+        )
+        self.segments[key] = layer
+        return layer
+
+    def show_regions(self, scale: tuple[float, float, float]) -> Any:
+        """Show an empty layer for drawing regions not to measure, in pixels at ``scale``."""
+        if self.regions is not None and self.regions in self.viewer.layers:
+            self.viewer.layers.remove(self.regions)
+        self.regions = self.viewer.add_shapes(
+            None,
+            ndim=3,
+            scale=scale,
+            name=REGIONS_NAME,
+            face_color=[1.0, 1.0, 0.0, 0.15],
+            edge_color="yellow",
+            edge_width=2,
+        )
+        return self.regions
+
+    def region_shapes(self) -> list[Any]:
+        """Return the drawn regions, as arrays of ``(z, y, x)`` pixel vertices."""
+        if self.regions is None or self.regions not in self.viewer.layers:
+            return []
+        return list(self.regions.data)
+
+    def clear_segments(self) -> None:
+        """Remove the segment layers."""
+        for layer in self.segments.values():
+            if layer in self.viewer.layers:
+                self.viewer.layers.remove(layer)
+        self.segments = {}
+
+
+class AnalysisWidget(QWidget):
+    """Analyse one microtubule field in napari (UI-01)."""
+
+    def __init__(self, napari_viewer: Any, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        guard_layers()
+        self.viewer = napari_viewer
+        self.session = FieldSession()
+        self.layers = LayerSet(napari_viewer)
+        self.series_chooser: Callable[..., int | None] = choose_series
+        """Asks the user for a series; replaced in tests."""
+        self._series: list[Any] = []
+        self._series_path: str | None = None
+        self.series_index = 0
+        self._filling = False
+
+        layout = QVBoxLayout(self)
+
+        # ---------------------------------------------------- file
+        source = QGroupBox("1. File")
+        form = QFormLayout(source)
+        self.path_edit, path_layout = path_row(
+            self,
+            "an .nd2, .lif, .czi, or .tif file",
+            title="Open cell stack",
+            file_filter=FILE_FILTER,
+        )
+        form.addRow("File", path_layout)
+        self.series_label = QLabel("–")
+        self.change_series_button = QPushButton("Change…")
+        self.change_series_button.clicked.connect(self.change_series)
+        self.change_series_button.setEnabled(False)
+        form.addRow("Series", row(self.series_label, self.change_series_button))
+        self.profile_edit, profile_layout = path_row(
+            self,
+            "microtubule profile (.toml), recommended",
+            title="Microtubule profile",
+            file_filter="TOML (*.toml)",
+        )
+        form.addRow("Profile", profile_layout)
+        self.raw_edit, raw_layout = path_row(
+            self,
+            "optional raw image of a processed one (IMP-07)",
+            title="Raw image",
+            file_filter=FILE_FILTER,
+        )
+        form.addRow("Raw image", raw_layout)
+        self.psf_edit, psf_layout = path_row(
+            self,
+            "optional PSFWidget database, read-only (THE-03)",
+            title="PSFWidget database",
+            file_filter="SQLite (*.sqlite *.db)",
+        )
+        form.addRow("Bead results", psf_layout)
+        self.open_button = QPushButton("Open")
+        self.open_button.clicked.connect(self.open_file)
+        form.addRow(self.open_button)
+        layout.addWidget(source)
+
+        # ---------------------------------------------------- metadata and roles
+        meta = QGroupBox("2. Metadata and channels (edit a value to override it)")
+        meta_layout = QVBoxLayout(meta)
+        self.tubulin_combo = QComboBox()
+        self.nucleus_combo = QComboBox()
+        self.tubulin_combo.activated.connect(lambda _: self._role_chosen("tubulin"))
+        self.nucleus_combo.activated.connect(lambda _: self._role_chosen("nucleus"))
+        meta_layout.addLayout(
+            row(QLabel("Tubulin"), self.tubulin_combo, QLabel("Nucleus"), self.nucleus_combo)
+        )
+        self.metadata_table = QTableWidget(0, 3)
+        self.metadata_table.setHorizontalHeaderLabels(["Field", "Value", "From"])
+        self.metadata_table.horizontalHeader().setSectionResizeMode(
+            1, QHeaderView.ResizeMode.Stretch
+        )
+        self.metadata_table.verticalHeader().setVisible(False)
+        self.metadata_table.itemChanged.connect(self._value_edited)
+        meta_layout.addWidget(self.metadata_table)
+        self.problems_label = QLabel()
+        self.problems_label.setWordWrap(True)
+        meta_layout.addWidget(self.problems_label)
+        layout.addWidget(meta)
+
+        # ---------------------------------------------------- analysis
+        run = QGroupBox("3. Analyse")
+        run_layout = QVBoxLayout(run)
+        self.settings_edit = QLineEdit()
+        self.settings_edit.setPlaceholderText("optional settings, e.g. min_snr=5 min_segments=8")
+        run_layout.addWidget(self.settings_edit)
+        self.analyze_button = QPushButton("Analyse")
+        self.analyze_button.clicked.connect(self.analyze)
+        self.progress = QProgressBar()
+        self.progress.setRange(0, 1)
+        self.progress.setTextVisible(False)
+        run_layout.addLayout(row(self.analyze_button, self.progress))
+        layout.addWidget(run)
+
+        # ---------------------------------------------------- results and review
+        results = QGroupBox("4. Results and review")
+        results_layout = QVBoxLayout(results)
+        self.summary_text = QPlainTextEdit()
+        self.summary_text.setReadOnly(True)
+        self.summary_text.setMaximumHeight(140)
+        results_layout.addWidget(self.summary_text)
+        self.segment_table = QTableWidget(0, len(SEGMENT_COLUMNS))
+        self.segment_table.setHorizontalHeaderLabels(SEGMENT_COLUMNS)
+        self.segment_table.verticalHeader().setVisible(False)
+        self.segment_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.segment_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.segment_table.horizontalHeader().setSectionResizeMode(
+            5, QHeaderView.ResizeMode.Stretch
+        )
+        self.segment_table.itemSelectionChanged.connect(self._segment_selected)
+        results_layout.addWidget(self.segment_table)
+        self.detail_label = QLabel()
+        self.detail_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        results_layout.addWidget(self.detail_label)
+        self.view_3d = QCheckBox("3D view")
+        self.view_3d.toggled.connect(
+            lambda on: setattr(self.viewer.dims, "ndisplay", 3 if on else 2)
+        )
+        results_layout.addWidget(self.view_3d)
+        self.reason_edit = QLineEdit()
+        self.reason_edit.setPlaceholderText("reason, e.g. two crossing microtubules")
+        self.reviewer_edit = QLineEdit(default_user())
+        self.reviewer_edit.setPlaceholderText("your name")
+        review_form = QFormLayout()
+        review_form.addRow("Reason", self.reason_edit)
+        review_form.addRow("Reviewer", self.reviewer_edit)
+        results_layout.addLayout(review_form)
+        self.exclude_button = QPushButton("Exclude selected")
+        self.exclude_button.clicked.connect(lambda: self.review_selected(accept=False))
+        self.include_button = QPushButton("Include selected")
+        self.include_button.clicked.connect(lambda: self.review_selected(accept=True))
+        self.undo_button = QPushButton("Undo review")
+        self.undo_button.clicked.connect(self.undo_review)
+        results_layout.addLayout(row(self.exclude_button, self.include_button, self.undo_button))
+        layout.addWidget(results)
+
+        # ---------------------------------------------------- outputs
+        outputs = QGroupBox("5. Record and report")
+        out_form = QFormLayout(outputs)
+        self.database_edit, database_layout = path_row(
+            self,
+            "results database (.sqlite)",
+            title="Results database",
+            file_filter="SQLite (*.sqlite *.db)",
+            save=True,
+        )
+        out_form.addRow("Database", database_layout)
+        self.record_button = QPushButton("Record in database")
+        self.record_button.clicked.connect(self.record)
+        out_form.addRow(self.record_button)
+        self.report_edit, report_layout = path_row(
+            self, "folder for the report", title="Report folder", folder=True
+        )
+        out_form.addRow("Report folder", report_layout)
+        self.html_box = QCheckBox("HTML")
+        self.html_box.setChecked(True)
+        self.pdf_box = QCheckBox("PDF")
+        self.pdf_box.setChecked(True)
+        self.xlsx_box = QCheckBox("XLSX")
+        self.report_button = QPushButton("Write report")
+        self.report_button.clicked.connect(self.write_report)
+        out_form.addRow(row(self.html_box, self.pdf_box, self.xlsx_box, self.report_button))
+        layout.addWidget(outputs)
+
+        # ---------------------------------------------------- approval
+        approval = QGroupBox("6. Review and approval (QA-02)")
+        approval_form = QFormLayout(approval)
+        self.report_combo = QComboBox()
+        self.report_combo.setEditable(True)
+        approval_form.addRow("Report", self.report_combo)
+        self.meaning_edit = QLineEdit(DEFAULT_MEANING)
+        approval_form.addRow("Meaning", self.meaning_edit)
+        self.comment_edit = QLineEdit()
+        self.comment_edit.setPlaceholderText("optional comment")
+        approval_form.addRow("Comment", self.comment_edit)
+        self.approve_button = QPushButton("Approve")
+        self.approve_button.clicked.connect(lambda: self.approve_report(approved=True))
+        self.reject_button = QPushButton("Reject")
+        self.reject_button.clicked.connect(lambda: self.approve_report(approved=False))
+        self.verify_button = QPushButton("Check signature")
+        self.verify_button.clicked.connect(self.check_signature)
+        approval_form.addRow(row(self.approve_button, self.reject_button, self.verify_button))
+        layout.addWidget(approval)
+
+        self.message_label = QLabel()
+        self.message_label.setWordWrap(True)
+        self.message_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        layout.addWidget(self.message_label)
+        layout.addStretch()
+        self.runner = Runner(
+            self.message_label,
+            self.progress,
+            [
+                self.open_button,
+                self.analyze_button,
+                self.record_button,
+                self.report_button,
+                self.exclude_button,
+                self.include_button,
+            ],
+        )
+        self.runner.after = self._update_buttons
+        self._update_buttons()
+
+    # ------------------------------------------------------------ helpers
+
+    def _say(self, text: str, error: bool = False) -> None:
+        self.runner.say(text, error)
+
+    def _update_buttons(self) -> None:
+        has_stack = self.session.stack is not None
+        has_result = self.session.done is not None
+        self.analyze_button.setEnabled(has_stack and not self.session.problems())
+        for widget in (
+            self.record_button,
+            self.report_button,
+            self.exclude_button,
+            self.include_button,
+            self.undo_button,
+        ):
+            widget.setEnabled(has_result)
+
+    def _show_series(self) -> None:
+        chosen = [item for item in self._series if item.index == self.series_index]
+        if chosen:
+            item = chosen[0]
+            sizes = " ".join(f"{k}{v}" for k, v in item.sizes.items())
+            total = f" of {len(self._series)}" if len(self._series) > 1 else ""
+            self.series_label.setText(f"{item.index}{total}: {item.name} ({sizes})")
+        else:
+            self.series_label.setText("–")
+        self.change_series_button.setEnabled(len(self._series) > 1)
+
+    def select_file(self, path: str | Path) -> bool:
+        """Choose a file and, if it holds several series, ask which one (IMP-02)."""
+        from psfwidget.io import list_series
+
+        path = str(path)
+        try:
+            series = list_series(path)
+        except Exception as exc:  # shown to the user rather than raised in the event loop
+            self._say(f"Cannot read {Path(path).name}: {exc}", error=True)
+            return False
+        if not series:
+            self._say(f"{Path(path).name} holds no image series.", error=True)
+            return False
+        index = series[0].index
+        if len(series) > 1:
+            chosen = self.series_chooser(Path(path).name, series, index, self)
+            if chosen is None:
+                self._say(f"No series chosen; {Path(path).name} was not selected.")
+                return False
+            index = chosen
+        self.path_edit.setText(path)
+        self._series, self._series_path, self.series_index = series, path, index
+        self._show_series()
+        return True
+
+    def change_series(self) -> None:
+        """Choose another series of the current file; *Open* loads it."""
+        if self._series_path is None or len(self._series) < 2:
+            return
+        chosen = self.series_chooser(
+            Path(self._series_path).name, self._series, self.series_index, self
+        )
+        if chosen is not None and chosen != self.series_index:
+            self.series_index = chosen
+            self._show_series()
+            self._say(f"Series {chosen} chosen; press Open to load it.")
+
+    def load_path(self, path: str | Path) -> None:
+        """Select a file and open it (drag and drop, *File → Open*; IMP-10)."""
+        if self.select_file(path):
+            self.open_file()
+
+    # ------------------------------------------------------------ open and metadata
+
+    def open_file(self) -> None:
+        """Open the chosen file and series with the chosen profile."""
+        path = self.path_edit.text().strip()
+        if not path:
+            self._say("Choose a file first.", error=True)
+            return
+        if path != self._series_path and not self.select_file(path):
+            return
+        series = self.series_index
+        profile = self.profile_edit.text().strip() or None
+        raw = self.raw_edit.text().strip() or None
+        psf = self.psf_edit.text().strip() or None
+
+        def work() -> FieldSession:
+            self.session.profile_path = None
+            self.session.raw = None
+            self.session.psf_db = Path(psf) if psf else None
+            self.session.open(path, series=series, profile=profile)
+            if raw:
+                self.session.raw = Path(raw)
+            return self.session
+
+        self.runner.run(work, lambda _: self._opened(), "Opening")
+
+    def _opened(self) -> None:
+        self.layers.show_images(self.session.image_layers())
+        self.layers.clear_segments()
+        self.layers.show_regions(self.session.display_scale())
+        self._fill_roles()
+        self._fill_metadata()
+        self._fill_results()
+        stack = self.session.stack
+        self._say(f"Opened {stack.provenance.path.name}, series {self.session.source.series}.")
+
+    def _fill_roles(self) -> None:
+        stack = self.session.stack
+        opened = self.session.opened
+        for combo, role in ((self.tubulin_combo, "tubulin"), (self.nucleus_combo, "nucleus")):
+            combo.blockSignals(True)
+            combo.clear()
+            combo.addItem("by profile" if role == "tubulin" else "by profile / none", None)
+            for index in range(stack.n_channels):
+                name = stack.metadata.channels[index].name
+                combo.addItem(f"{index}: {name.value if name is not None else 'channel'}", index)
+            chosen = getattr(self.session.source, role)
+            if chosen is not None:
+                combo.setCurrentIndex(combo.findData(chosen))
+            combo.blockSignals(False)
+        if opened is not None:
+            tubulin = opened.roles.tubulin.index
+            self.tubulin_combo.setItemText(0, f"by profile ({tubulin})")
+
+    def _role_chosen(self, role: str) -> None:
+        combo = self.tubulin_combo if role == "tubulin" else self.nucleus_combo
+        try:
+            self.session.set_role(role, combo.currentData())
+        except Exception as exc:
+            self._say(f"{role}: {exc}", error=True)
+            return
+        self.layers.show_images(self.session.image_layers())
+        self._fill_roles()
+        self._fill_metadata()
+        self._fill_results()
+
+    def _fill_metadata(self) -> None:
+        self._filling = True
+        rows = self.session.metadata_rows()
+        self.metadata_table.setRowCount(len(rows))
+        for number, item_row in enumerate(rows):
+            label = QTableWidgetItem(item_row.label)
+            label.setFlags(label.flags() & ~Qt.ItemFlag.ItemIsEditable)
+            label.setData(Qt.ItemDataRole.UserRole, item_row.key)
+            if item_row.note:
+                label.setToolTip(item_row.note)
+            value = QTableWidgetItem(item_row.value)
+            source = QTableWidgetItem(item_row.source or "missing")
+            source.setFlags(source.flags() & ~Qt.ItemFlag.ItemIsEditable)
+            missing = item_row.required and not item_row.value
+            changed = item_row.source == "user"
+            if missing or changed:
+                for item in (label, value, source):
+                    item.setForeground(MISSING if missing else OVERRIDDEN)
+                    font = item.font()
+                    font.setItalic(missing)
+                    font.setBold(not missing)
+                    item.setFont(font)
+            for column, item in enumerate((label, value, source)):
+                self.metadata_table.setItem(number, column, item)
+        self.metadata_table.resizeColumnToContents(0)
+        problems = self.session.problems()
+        self.problems_label.setStyleSheet(f"color: {'#e0331f' if problems else GOOD_COLOUR};")
+        self.problems_label.setText(
+            "Not ready: " + "; ".join(problems) if problems else "Ready for analysis."
+        )
+        self._filling = False
+        self._update_buttons()
+
+    def _value_edited(self, item: QTableWidgetItem) -> None:
+        if self._filling or item.column() != 1:
+            return
+        label = self.metadata_table.item(item.row(), 0)
+        if label is None:
+            return
+        key = label.data(Qt.ItemDataRole.UserRole)
+        try:
+            self.session.set_value(key, item.text())
+        except Exception as exc:
+            self._say(f"{key}: {exc}", error=True)
+        else:
+            self._say(f"{key} set." if item.text().strip() else f"{key} override removed.")
+            if key.startswith("voxel") or "excitation" in key or "emission" in key:
+                self.layers.show_images(self.session.image_layers())  # scale, roles
+                self._fill_roles()
+            self.layers.clear_segments()
+            self._fill_results()
+        self._fill_metadata()
+
+    # ------------------------------------------------------------ analysis and review
+
+    def analyze(self) -> None:
+        """Analyse the open field in a worker thread."""
+        from microtubulewidget.cli import parse_settings
+
+        text = self.settings_edit.text().replace(",", " ").split()
+        try:
+            parse_settings(text)
+        except ValueError as exc:
+            self._say(f"Settings: {exc}", error=True)
+            return
+        self.session.settings = dict(t.split("=", 1) for t in text)
+        if self.session.set_regions(self.layers.region_shapes()):
+            self._say(f"Excluding {len(self.session.regions)} drawn region(s) (SEG-11).")
+        self.runner.run(self.session.analyze, lambda _: self._analysed(), "Analysing")
+
+    def _analysed(self) -> None:
+        self._fill_results()
+        result = self.session.done.result
+        self._say(
+            f"Analysed: {len(result.accepted)} of {len(result.segments)} segments accepted "
+            f"({result.status})."
+        )
+
+    def _fill_results(self) -> None:
+        self.summary_text.setPlainText(self.session.summary_text())
+        rows = self.session.segment_rows()
+        self.segment_table.blockSignals(True)
+        self.segment_table.setRowCount(len(rows))
+        for number, values in enumerate(rows):
+            for column, value in enumerate(values):
+                item = QTableWidgetItem(str(value))
+                if column in (0, 2, 3, 4):
+                    item.setTextAlignment(RIGHT)
+                if column == 1 and value != "accepted":
+                    item.setForeground(MISSING)
+                self.segment_table.setItem(number, column, item)
+        self.segment_table.blockSignals(False)
+        self.detail_label.clear()
+        spec = self.session.segment_layer()
+        if spec is not None:
+            layer = self.layers.show_segments(spec)
+            layer.mouse_drag_callbacks.append(self._clicked)
+        self._update_buttons()
+
+    def _clicked(self, layer: Any, event: Any) -> None:
+        """Select the segment nearest a click on the segments layer (UI-01)."""
+        position = layer.world_to_data(event.position)
+        y, x = float(position[-2]), float(position[-1])
+        index = self.session.nearest_segment(y, x)
+        if index is not None:
+            self.select_segments([index])
+
+    def select_segments(self, indices: list[int]) -> None:
+        """Select segments in the table (and show the first one's detail)."""
+        self.segment_table.clearSelection()
+        mode = self.segment_table.selectionMode()
+        self.segment_table.setSelectionMode(QAbstractItemView.SelectionMode.MultiSelection)
+        for number in range(self.segment_table.rowCount()):
+            item = self.segment_table.item(number, 0)
+            if item is not None and int(item.text()) in indices:
+                self.segment_table.selectRow(number)
+        self.segment_table.setSelectionMode(mode)
+
+    def selected_segments(self) -> list[int]:
+        """Return the indices of the segments selected in the table."""
+        rows = sorted({index.row() for index in self.segment_table.selectedIndexes()})
+        return [int(self.segment_table.item(r, 0).text()) for r in rows]
+
+    def _segment_selected(self) -> None:
+        selected = self.selected_segments()
+        if not selected:
+            self.detail_label.clear()
+            return
+        try:
+            pixmap = png_pixmap(self.session.segment_figure(selected[0]))
+        except Exception as exc:  # e.g. matplotlib not installed
+            self.detail_label.setText(f"No figure: {exc}")
+            return
+        self.detail_label.setPixmap(
+            pixmap.scaledToWidth(
+                max(300, self.segment_table.width()),
+                Qt.TransformationMode.SmoothTransformation,
+            )
+        )
+
+    def review_selected(self, *, accept: bool) -> None:
+        """Include or exclude the selected segments with the given reason (SEG-12)."""
+        selected = self.selected_segments()
+        if not selected:
+            self._say("Select segments in the table, or click them in the viewer.", error=True)
+            return
+        reason = self.reason_edit.text().strip()
+        reviewer = self.reviewer_edit.text().strip()
+        if not reason or not reviewer:
+            self._say("Give a reason and your name for the review.", error=True)
+            return
+        try:
+            for index in selected:
+                self.session.decide(index, accept=accept, reason=reason, reviewer=reviewer)
+        except Exception as exc:
+            self._say(str(exc), error=True)
+        else:
+            self._say(
+                f"{'Included' if accept else 'Excluded'} {len(selected)} segment(s); "
+                "field widths updated."
+            )
+        self._fill_results()
+        self.select_segments(selected)
+
+    def undo_review(self) -> None:
+        """Return to the automatic selection."""
+        self.session.undo_decisions()
+        self._fill_results()
+        self._say("Review undone; showing the automatic selection.")
+
+    # ------------------------------------------------------------ outputs
+
+    def record(self) -> None:
+        """Record the reviewed field in the results database."""
+        database = self.database_edit.text().strip()
+        if not database:
+            self._say("Choose a results database first.", error=True)
+            return
+        user = self.reviewer_edit.text().strip()
+        self.runner.run(
+            lambda: self.session.record(database, user),
+            lambda sid: self._say(f"Recorded as session {sid} in {database}."),
+            "Recording",
+        )
+
+    def write_report(self) -> None:
+        """Write the field report to the chosen folder."""
+        folder = self.report_edit.text().strip()
+        formats = {
+            f for f, box in (("html", self.html_box), ("pdf", self.pdf_box)) if box.isChecked()
+        }
+        xlsx = self.xlsx_box.isChecked()
+        if not folder or not (formats or xlsx):
+            self._say("Choose a report folder and at least one format.", error=True)
+            return
+        database = self.database_edit.text().strip() or None
+        operator = self.reviewer_edit.text().strip() or None
+        self.runner.run(
+            lambda: self.session.write_report(
+                folder, formats, xlsx=xlsx, database=database, operator=operator
+            ),
+            self._reports_written,
+            "Writing the report",
+        )
+
+    def _reports_written(self, files: list[Path]) -> None:
+        for path in files:
+            if path.suffix in (".html", ".pdf") and self.report_combo.findData(str(path)) < 0:
+                self.report_combo.insertItem(0, path.name, str(path))
+                self.report_combo.setCurrentIndex(0)
+        self._say("Wrote " + report_names(files))
+
+    def _approval_inputs(self) -> tuple[Path, str] | None:
+        report = self.report_combo.currentData() or self.report_combo.currentText().strip()
+        database = self.database_edit.text().strip()
+        if not report or not database:
+            self._say("Choose a report and a results database first.", error=True)
+            return None
+        return Path(report), database
+
+    def approve_report(self, *, approved: bool) -> None:
+        """Sign the chosen report as approved or rejected (QA-02)."""
+        inputs = self._approval_inputs()
+        if inputs is None:
+            return
+        report, database = inputs
+        try:
+            record = self.session.approve(
+                report,
+                database,
+                approved=approved,
+                meaning=self.meaning_edit.text(),
+                comment=self.comment_edit.text(),
+                reviewer=self.reviewer_edit.text(),
+            )
+        except Exception as exc:
+            self._say(str(exc), error=True)
+            return
+        self._say(
+            f"{report.name} {record['decision']} by {record['user']} at {record['utc']} "
+            f"(revision {record['revision']}); signature saved in the database and next to "
+            "the report."
+        )
+
+    def check_signature(self) -> None:
+        """Show whether the chosen report is signed and unchanged since signing."""
+        from microtubulewidget.glp import verify
+
+        inputs = self._approval_inputs()
+        if inputs is None:
+            return
+        report, database = inputs
+        try:
+            found, named = verify(database, report)
+        except Exception as exc:
+            self._say(str(exc), error=True)
+            return
+        if not found:
+            why = "has changed since it was signed" if named else "has not been signed"
+            self._say(f"{report.name} {why}.", error=True)
+            return
+        self._say(
+            "; ".join(
+                f"{a['decision']} by {a['user']} at {a['utc']} (revision {a['revision']})"
+                for a in found
+            )
+        )
+
+
+__all__ = ["AnalysisWidget", "LayerSet"]

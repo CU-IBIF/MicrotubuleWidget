@@ -27,7 +27,7 @@ import numpy as np
 from numpy.typing import NDArray
 from psfwidget.tracking.chart import CRITICAL, GRID, INK, INK_MUTED, SERIES, SURFACE, WARNING
 
-from microtubulewidget.analysis import ACCEPTED, REASONS
+from microtubulewidget.analysis import ACCEPTED, EXCLUDED_BY_REVIEWER, REASONS
 
 if TYPE_CHECKING:
     from microtubulewidget.analysis import FieldResult, SegmentResult
@@ -92,7 +92,8 @@ def _png(figure: Any, dpi: int = 130) -> bytes:
 def reason_colours() -> dict[str, str]:
     """Colour of each status: accepted green, each rejection reason its own colour."""
     return {ACCEPTED: GOOD} | {
-        r: REASON_COLOURS[i % len(REASON_COLOURS)] for i, r in enumerate(REASONS)
+        r: REASON_COLOURS[i % len(REASON_COLOURS)]
+        for i, r in enumerate((*REASONS, EXCLUDED_BY_REVIEWER))
     }
 
 
@@ -251,6 +252,56 @@ def cross_sections_png(result: FieldResult) -> bytes | None:
         ax.legend(fontsize=7, frameon=False)
     axes[0].set_ylabel("counts", fontsize=8)
     return _png(figure)
+
+
+def segment_detail_png(segment: SegmentResult) -> bytes:
+    """One segment: a lateral cross-section with its fit, and widths along the segment (UI-01)."""
+    m = segment.measurement
+    figure, (left, right) = _figure(7.0, 2.6, columns=2)
+    fitted = [
+        st
+        for st in m.stations
+        if st.lateral is not None and st.lateral_x_um is not None and st.lateral_y is not None
+    ]
+    if fitted:
+        station = fitted[len(fitted) // 2]
+        fit = station.lateral
+        assert fit is not None
+        assert station.lateral_x_um is not None
+        x = np.asarray(station.lateral_x_um, dtype=np.float64)
+        y = np.asarray(station.lateral_y, dtype=np.float64)
+        left.plot(x, y, "o", color=INK_MUTED, markersize=3, label="pixels")
+        fine = np.linspace(float(x.min()), float(x.max()), 200)
+        sigma = fit.fwhm / (2.0 * math.sqrt(2.0 * math.log(2.0)))
+        model = (
+            fit.amplitude * np.exp(-0.5 * ((fine - fit.centre) / sigma) ** 2)
+            + fit.offset
+            + fit.slope * (fine - fit.centre)
+        )
+        left.plot(fine, model, color=GOOD, linewidth=1.5, label=f"fit {1000 * fit.fwhm:.0f} nm")
+        left.set_title(f"s = {station.s_um:.1f} µm ({station.status})", fontsize=8)
+        left.legend(fontsize=7, frameon=False)
+    else:
+        left.text(0.5, 0.5, "no fitted station", ha="center", va="center", fontsize=8)
+    left.set_xlabel("distance (µm)", fontsize=8)
+    left.set_ylabel("counts", fontsize=8)
+    for quantity, colour in (("lateral", GOOD), ("axial", SERIES)):
+        points = [
+            (st.s_um, 1000 * getattr(st, quantity).fwhm)
+            for st in m.stations
+            if getattr(st, quantity) is not None
+        ]
+        if points:
+            xs, ys = np.array(points).T
+            good = np.array([st.ok for st in m.stations if getattr(st, quantity) is not None])
+            right.plot(xs[good], ys[good], "o", color=colour, markersize=3, label=quantity)
+            right.plot(xs[~good], ys[~good], "x", color=colour, markersize=3)
+    right.set_xlabel("position along segment (µm)", fontsize=8)
+    right.set_ylabel("FWHM (nm; x: station not used)", fontsize=8)
+    if right.lines:
+        right.legend(fontsize=7, frameon=False)
+    figure.suptitle(f"segment {segment.index}: {segment.status}", fontsize=9)
+    return _png(figure, dpi=100)
 
 
 SOURCE_STYLE = {
@@ -442,4 +493,5 @@ __all__ = [
     "profiles_png",
     "ratio_png",
     "reason_colours",
+    "segment_detail_png",
 ]

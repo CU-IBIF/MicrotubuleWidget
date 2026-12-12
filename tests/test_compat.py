@@ -75,6 +75,7 @@ USED_NOW = {
     "psfwidget.tracking.westgard": ["parse_rules", "ALL_RULES"],
     "psfwidget.tracking.chart": [
         "draw",
+        "render",
         "ChartError",
         "metric_label",
         "SURFACE",
@@ -122,6 +123,7 @@ USED_NOW = {
         "InvalidMetadataError",
         "UnsupportedFileError",
     ],
+    "psfwidget.napari.session": ["AnalysisSession", "MetadataRow"],
     "psfwidget.profiles": ["load_profile", "InstrumentProfile", "ChannelPreset", "ProfileError"],
 }
 """docs/PSFWIDGET_API.md, "Used now"."""

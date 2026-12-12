@@ -57,6 +57,31 @@ jobs:
             requirement-coverage.csv
           if-no-files-found: ignore
 
+  gui:
+    # UI-01 … UI-06 with napari and Qt on a virtual display (VV_PLAN §2.2).
+    name: GUI (napari, ubuntu, py3.13)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Install the libraries Qt and OpenGL need on a headless runner
+        run: >-
+          sudo apt-get update && sudo apt-get install -y xvfb libegl1 libgl1-mesa-dri
+          libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0
+          libxcb-xinerama0 libxcb-randr0 libxcb-render-util0 libxcb-image0 libdbus-1-3
+      - run: python -m pip install -e ".[gui-test]"
+      - run: python tools/check_licenses.py  # NFR-11 with the GUI stack installed
+      - run: npe2 validate microtubulewidget
+      - name: Run GUI tests
+        env:
+          QT_QPA_PLATFORM: xcb
+        run: >-
+          xvfb-run -a python -m pytest tests/test_gui_analysis.py tests/test_gui_widgets.py
+          tests/test_review_session.py
+          --cov --cov-config=tests/gui-coverage.toml --cov-report=term
+
   psfwidget-latest:
     # NFR-13, VV_PLAN §2.2: warns of upstream changes; not a gate.
     name: Against PSFWidget main (report only)
