@@ -266,7 +266,7 @@ resolution (if enabled).
 | UI-04 | The system shall provide an editor for microtubule profiles. | S | UN-06 |
 | UI-05 | Long operations shall run in worker threads with progress, without freezing the UI. | M | UN-06 |
 | UI-06 | The system shall offer a synthetic microtubule field under *File → Open Sample*. | S | UN-06 |
-| UI-07 | A documented Python API shall expose the core functions (`read_stack`, `load_profile`, `analyze_stack`, `analyze_pair`, `ResultsDatabase`, `AnalysisSession`). | M | UN-06 |
+| UI-07 | A documented Python API (`microtubulewidget.api`) shall expose the core functions: `read_stack`, `load_microtubule_profile`, `analyze_file`, `analyze_pair`, `analyze_volume`, `review`, `ResultsStore`, and the step-by-step `FieldSession`, `PairSession`, and `TrackingSession` (names revised in M6, D-07). | M | UN-06 |
 
 ### 3.10 Non-functional requirements (NFR)
 
@@ -448,6 +448,7 @@ M6.
 | D-04 | **FWHM from Gaussian fits** to cross-sections, plus the model-based correction as a separate metric. | Matches how microtubule widths are reported in the literature and by vendors; the raw FWHM stays comparable to manual measurements (NFR-03). | Proposed |
 | D-05 | **Mean with bootstrap CI as the headline width**, median and distribution also shown. | The request is for the average width; the CI shows whether a difference between modalities is real. Median is tracked too, being robust to residual bundles. | Proposed |
 | D-06 | **Paired, same-field comparison is the primary SR comparison**; unpaired is a labelled fallback. | Removes cell-to-cell and labelling variation from the improvement factor. | Proposed |
+| D-07 | **The Python API is the GUI's sessions plus two one-call functions** (`analyze_file`, `analyze_pair`), all running the command line's code. UI-07's draft names were changed to match: `analyze_file` (it opens files; `analyze_volume` takes arrays), `ResultsStore` (PSFWidget's `ResultsDatabase` is a different class), `FieldSession` (PSFWidget's `AnalysisSession` is bead-specific). | One implementation for CLI, GUI, and scripts, so results agree whichever way they were made; no name clashes with PSFWidget's API. | Proposed (M6) |
 
 ---
 

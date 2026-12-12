@@ -1,12 +1,13 @@
 # MicrotubuleWidget User Manual
 
-**Status:** Draft v0.1 · **Date:** 2026-12-07
+**Status:** Draft v0.2, for the first release · **Date:** 2026-12-12
 
-> **This manual describes the planned v1.0.** It is written ahead of the
-> implementation, from the requirements in [PLAN.md](../PLAN.md), so that
-> users and the facility can review the workflow before it is built. Commands,
-> defaults, and screens may change; each will be checked against the
-> software before release (WP8). Requirement IDs are given in brackets.
+> This manual describes the software as built (milestones M1–M6), checked
+> against it: every command line and option it shows is tested against the
+> program (`tests/test_manual.py`), and the Python example of section 13 is
+> run by the tests. It has been tested on synthetic data only; the facility's
+> reference images (and the validation studies, VAL-01 … VAL-09) are still to
+> come. Requirement IDs are given in brackets.
 
 ## Contents
 
@@ -81,6 +82,20 @@ mtwidget selftest
 
 The `reports` extra (matplotlib, reportlab, openpyxl) is needed for report
 figures, PDF, and XLSX; `charts` alone (matplotlib) for control charts.
+
+**For QC records, install a release with its validated pins** (the versions
+the release was tested and qualified with), then run the self-test and sign
+its IQ/OQ record [QA-05]:
+
+```bash
+python -m pip install -r validated-napari.txt microtubulewidget-X.Y.Z-py3-none-any.whl
+mtwidget selftest --out qualification/
+```
+
+Both files are attached to each release on GitHub
+(`requirements/validated-reports.txt` is the set without napari, for
+unattended runs). The [release checklist](../RELEASE_CHECKLIST.md) lists the
+steps around an upgrade.
 
 If PSFWidget is already installed, the same environment is used; the
 self-test fails with a clear message if the installed PSFWidget version is
@@ -302,13 +317,13 @@ mtwidget analyze ... --psf-db qc.sqlite
 # Tracking, reports, automation, records: as psfwidget
 mtwidget track status --db mt.sqlite
 mtwidget track chart --db mt.sqlite --metric lateral_width_mean --out charts/
-mtwidget report trend --db mt.sqlite --config lsm980/63x-oil-1.40/green/confocal --out reports/
+mtwidget report trend --db mt.sqlite --instrument lsm980 --objective 63x-oil-1.40 --out reports/
 mtwidget run --config mt-qc.toml
 mtwidget approve results/2027/.../report.pdf --meaning reviewed --db mt.sqlite
 mtwidget selftest --out iqoq/
 ```
 
-Available now (M1–M5): `info`, `analyze`, `pair` (with `--report` and
+Commands: `info`, `analyze`, `pair` (with `--report` and
 `--xlsx`), `track` (list, status, chart, event, exclude, include, export,
 backup, import, audit), `compare`, `report` (trend, comparison, audit),
 `run`, `watch`, `check-config`, `approve`, `verify`, and `selftest`.
@@ -703,26 +718,56 @@ environment and a sign-off block, and exits 1 if any check fails.
 
 ## 13. Python API
 
+`microtubulewidget.api` gathers what scripts need [UI-07]. Its functions run
+the same code as the command line and the GUI, so the results agree. The API
+reference (built with `python tools/build_api_docs.py`, published with the
+documentation) lists every public module and name.
+
+**One call per field or pair.** Metadata the file lacks is given with
+PSFWidget's override keys, as `--set` does; a file that still lacks a needed
+value raises `NotReadyError`, which names what is missing.
+
 ```python
-from microtubulewidget.io import read_stack
-from microtubulewidget.profiles import load_profile
-from microtubulewidget.analysis import analyze_stack, analyze_pair
-from microtubulewidget.tracking.store import ResultsDatabase
+from microtubulewidget.api import ResultsStore, analyze_file, analyze_pair
 
-profile = load_profile("lsm980-mt.toml")
-confocal = read_stack("cells_confocal.czi", profile=profile)
-airyscan = read_stack("cells_airyscan.czi", profile=profile, raw="cells_airyscan_raw.czi")
+field = analyze_file(
+    "cells_airyscan.czi",
+    profile="lsm980-mt.toml",
+    raw="cells_airyscan_raw.czi",  # saturation judged on the raw data
+    settings={"min_snr": 5},  # on top of the profile's [analysis]
+)
+lateral = field.result.lateral  # Summary in nm: mean, ci95_low, ci95_high, median, …
+print(field.result.status, lateral.mean, "nm")
+print(field.expectations)  # predicted widths, ratios, spec checks
 
-field = analyze_stack(airyscan, profile=profile)
-print(field.tubulin.lateral.mean_nm, field.tubulin.lateral.ci95_nm)
-
-pair = analyze_pair(confocal, airyscan, profile=profile)
-print(pair.improvement.lateral, pair.improvement.lateral_ci95)
-
-with ResultsDatabase("mt.sqlite") as db:
-    db.record(field)
-    db.record_pair(pair)
+pair = analyze_pair("cells_confocal.czi", "cells_airyscan.czi", profile="lsm980-mt.toml")
+print(pair.pair.lateral.factor, pair.pair.lateral.ci_low, pair.pair.lateral.ci_high)
 ```
+
+**Step by step.** `FieldSession` is what the analysis widget uses: open,
+override, analyse, review, record, report, approve.
+
+```python
+from microtubulewidget.api import FieldSession
+
+session = FieldSession()
+session.open("cells.czi", profile="lsm980-mt.toml")
+session.set_value("channel.1.excitation_nm", "488")  # an override, as --set
+print(session.problems())  # empty when ready
+done = session.analyze()
+session.decide(7, accept=False, reason="crosses another filament", reviewer="AB")
+session_id = session.record("mt.sqlite", user="AB")
+(report,) = session.write_report("reports", formats=("html",), database="mt.sqlite")
+session.approve(
+    report, "mt.sqlite", approved=True, meaning="reviewed and approved", comment="", reviewer="AB"
+)
+```
+
+`PairSession` does the same for two images (`.reference`, `.enhanced`,
+`.compare()`), and `TrackingSession` reads the control charts of a database
+(`.load()`, `.series()`, `.set_excluded()`, `.add_event()`). `ResultsStore`
+opens the results database directly; `analyze_volume` analyses a NumPy array
+with a known voxel size, without a file.
 
 ## 14. Troubleshooting
 
@@ -758,7 +803,7 @@ matching commands:
 | Status | Meaning |
 |---|---|
 | 0 | success |
-| 1 | `info --strict` / `analyze` / `pair`: not ready (missing metadata); `selftest`: a check failed |
+| 1 | `info` / `analyze` / `pair`: not ready (missing metadata); `selftest`: a check failed |
 | 2 | error (bad input, unreadable file, invalid profile or configuration, database error) |
 | 3 | `analyze` or `pair` with `--fail-on-spec`: a spec limit failed |
 | 4 | `track status --fail-on-rejection`: a latest session broke a rejection rule; `track restore-check`: the backup failed a check |

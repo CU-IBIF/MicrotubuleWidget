@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+### M6 (documentation, release, validation)
+
+- `microtubulewidget.api`: `analyze_file` and `analyze_pair` analyse files in
+  one call (`NotReadyError` names missing values); the sessions,
+  `ResultsStore`, `review`, and the core types are re-exported (UI-07).
+- API reference with pdoc (`tools/build_api_docs.py`, `docs` extra), built in
+  CI and published to GitHub Pages from `main`.
+- Release workflow, validated dependency pins (`requirements/`), and a
+  release checklist; CI builds the packages and runs the self-test from the
+  pins.
+- Validation protocol drafts VAL-01 … VAL-09 and a GUI test script;
+  `tools/manual_comparison.py` (VAL-01) and `tools/repeatability.py`
+  (VAL-03).
+- The user manual describes the software as built; tests check its command
+  lines, options, and Python example against the program. Fixed in the
+  manual: `report trend` takes `--instrument`/`--objective`, not
+  `--config`; `info` has no `--strict`.
+
 ### M5 (napari GUI)
 
 - **Microtubule analysis** widget (UI-01): file, series, profile, raw file,

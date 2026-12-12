@@ -1,6 +1,6 @@
 # MicrotubuleWidget: Status and Outstanding Items
 
-**Date:** 2026-12-12 · **Milestone:** M0 done except reference data and plan approval; M1–M5 done on synthetic data, except the parts that need reference files
+**Date:** 2026-12-12 · **Milestone:** M0 done except reference data and plan approval; M1–M6 done on synthetic data, except the parts that need reference files, the facility's approvals, and the validation studies
 **Plan:** [PLAN.md](PLAN.md) §5–6 · **V&V:** [VV_PLAN.md](VV_PLAN.md)
 
 ## 1. M0 tasks
@@ -111,14 +111,24 @@ GUI runs in CI (PSFWidget's job shows the runner's OpenGL problem), and
 linked cameras between the two images of a pair (they are overlaid or placed
 side by side in one view instead).
 
-## 8. Test summary
+## 8. M6 (documentation, release, validation)
 
-252 tests (6 of them GUI tests, which need the `gui-test` extra and a
+| Task | Status | Notes |
+|---|---|---|
+| T8.1 Manual, SOP, method [UN-10] | **Done (to be reviewed)** | Manual rewritten to the software as built; every command line and option in it is checked against the program, and the Python example is run, by the tests (`tests/test_manual.py`, `tests/test_api.py`). README updated |
+| T8.2 API reference [UI-07] | **Done** | `microtubulewidget.api` (`analyze_file`, `analyze_pair`, the sessions, `ResultsStore`, …); UI-07's names revised (D-07). `tools/build_api_docs.py` (pdoc, fails on any warning) in CI; GitHub Pages workflow |
+| T8.3 Packaging and release [NFR-13] | **Done** | Release workflow (build, twine, wheel installed from the validated pins with the self-test on three OSs, GitHub release); `requirements/validated-*.txt`; [release checklist](RELEASE_CHECKLIST.md); a CI job builds the packages and runs the self-test from the pins. **Not PyPI** until PSFWidget is released (git-URL pin) |
+| T9.1 Validation protocols | **Drafted** | [VAL-01 … VAL-09](validation/protocols/README.md) and the [GUI test script](validation/GUI_TEST_SCRIPT.md), with `tools/manual_comparison.py` (VAL-01) and `tools/repeatability.py` (VAL-03). Need the facility's input (**TBD** items) and approval before execution |
+| T9.2 Studies and V&V summary [QA-07] | Waiting | Reference images (T0.3), staff, and instruments |
+
+## 9. Test summary
+
+260 tests (6 of them GUI tests, which need the `gui-test` extra and a
 display); the full suite takes about 6 minutes. Requirement-tagged tests
 now also cover THE-01 … THE-05, CMP-01 … CMP-07, TRK-01 … TRK-06,
-REP-01 … REP-07, AUT-01 … AUT-03, QA-01, QA-02, QA-05, and UI-01 … UI-06.
+REP-01 … REP-07, AUT-01 … AUT-03, QA-01, QA-02, QA-05, UI-01 … UI-07, and NFR-03 (the VAL-01 tool).
 
-## 9. Outstanding and waiting on whom
+## 10. Outstanding and waiting on whom
 
 | Item | Waiting on |
 |---|---|
@@ -128,9 +138,9 @@ REP-01 … REP-07, AUT-01 … AUT-03, QA-01, QA-02, QA-05, and UI-01 … UI-06.
 | Upstream PSFWidget requests (read-only database, now worked around with a snapshot; series dialog) | PSFWidget maintainers |
 | Where CZI/ND2 files store SR processing parameters (T1.2), and whether raw and processed files match voxel for voxel (T1.3) | Reference files (T0.3) |
 
-## 10. Next
+## 11. Next
 
-M4 and M5 are done. Next is M6: the Python API and its reference (UI-07),
-the manual checked against the software, release packaging, and the
-validation documents. When the reference files arrive: M1 golden fixtures per format,
+M1–M6 are built. What remains needs the facility: approval of the plan and
+the protocols, the reference images (T0.3), the validation studies (T9.2),
+and the first release (v1.0.0, per the release checklist). When the reference files arrive: M1 golden fixtures per format,
 vendor processing metadata, raw-link checks, and the first look at real data.

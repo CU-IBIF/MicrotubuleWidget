@@ -67,8 +67,12 @@ gui-test = [
     "microtubulewidget[napari,test]",
     "pytest-qt>=4.4",
 ]
+# The API reference (tools/build_api_docs.py, UI-07).
+docs = [
+    "pdoc>=15",
+]
 dev = [
-    "microtubulewidget[test]",
+    "microtubulewidget[docs,test]",
     "mypy>=1.10",
     "pre-commit>=3.7",
     "ruff>=0.6",
