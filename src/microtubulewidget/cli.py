@@ -283,9 +283,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="signal drop between the images that warns of bleaching (default: %(default)g)",
     )
     pair.set_defaults(run=_run_pair)
+    from microtubulewidget.glp import add_parsers as add_glp_parsers
     from microtubulewidget.tracking.commands import add_parsers
 
     add_parsers(commands)
+    add_glp_parsers(commands)
     return parser
 
 

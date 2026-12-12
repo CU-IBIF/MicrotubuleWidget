@@ -782,6 +782,83 @@ class ResultsStore:
             )
             self._audit(db, who, action, {"target": target, "id": target_id, "reason": reason})
 
+    # ------------------------------------------------------------------ approvals
+
+    def approve(
+        self,
+        report: str | Path,
+        *,
+        approved: bool,
+        meaning: str,
+        comment: str = "",
+        user: str | None = None,
+        target: str | None = None,
+        target_id: int | None = None,
+    ) -> dict[str, Any]:
+        """Record a reviewer's signature on a report file (QA-02).
+
+        The signature is tied to the report's SHA-256, so a later change to
+        the file shows in :meth:`approvals_for`. Approvals are append-only; a
+        second review of the same report, or of a re-issued report for the
+        same session or pair, gets the next revision number.
+
+        Raises
+        ------
+        TrackingError
+            If the meaning is empty, the report does not exist, or the
+            session or pair does not exist.
+        """
+        path = Path(report)
+        if not meaning.strip():
+            raise TrackingError("an approval needs the meaning of the signature")
+        if not path.is_file():
+            raise TrackingError(f"no report file {path}")
+        if (target is None) != (target_id is None):
+            raise TrackingError("give both the target (session or pair) and its id, or neither")
+        if target == "session":
+            self.session(int(target_id))  # type: ignore[arg-type]
+        elif target == "pair":
+            self.pair(int(target_id))  # type: ignore[arg-type]
+        elif target is not None:
+            raise TrackingError(f"cannot approve a report for a {target!r}; use session or pair")
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        who = user_name(user)
+        with self._transaction() as db:
+            if target is not None:
+                (count,) = db.execute(
+                    "SELECT COUNT(*) FROM approvals WHERE target = ? AND target_id = ?",
+                    (target, target_id),
+                ).fetchone()
+            else:
+                (count,) = db.execute(
+                    "SELECT COUNT(*) FROM approvals WHERE report_name = ?", (path.name,)
+                ).fetchone()
+            record: dict[str, Any] = {
+                "utc": now_utc(),
+                "user": who,
+                "host": socket.gethostname(),
+                "target": target,
+                "target_id": target_id,
+                "report_name": path.name,
+                "report_sha256": digest,
+                "decision": "approved" if approved else "rejected",
+                "meaning": meaning.strip(),
+                "comment": comment.strip(),
+                "revision": int(count) + 1,
+            }
+            record = {"id": self._insert(db, "approvals", record), **record}
+            self._audit(db, who, f"report {record['decision']}", record)
+        return record
+
+    def approvals(self) -> list[dict[str, Any]]:
+        """Return every approval, oldest first."""
+        return self._rows("SELECT * FROM approvals ORDER BY id")
+
+    def approvals_for(self, report: str | Path) -> list[dict[str, Any]]:
+        """Return the approvals that match a report file's current content."""
+        digest = hashlib.sha256(Path(report).read_bytes()).hexdigest()
+        return [a for a in self.approvals() if a["report_sha256"] == digest]
+
     # ------------------------------------------------------------------ audit
 
     def audit_log(
