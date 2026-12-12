@@ -92,14 +92,14 @@ real pair is seen on the reference set.
 | T6.1 Results database [TRK-01, TRK-02, NFR-08, NFR-12] | **Done** | `tracking.schema`, `tracking.store`: append-only tables (triggers), audit log, configuration key with enhancement and processing, duplicate check by file hash; network shares refused |
 | T6.2 Control charts, events, exclusions [TRK-03 … TRK-05] | **Done** | PSFWidget's `control_series`, Westgard rules, and charts on converted points; automatic slide events; signal-level warning; `mtwidget track` |
 | T6.3 Export, backup, merge [TRK-06], audit [QA-06] | **Done** | Long CSV export; verified backup with SHA-256; idempotent import by UUID; audit log print and CSV |
-| T6.4 Reports [REP-01 … REP-07] | Not started | M4b |
+| T6.4 Reports [REP-01 … REP-07] | **Done** | `report` package on PSFWidget's report blocks and renderers: field, pair, trend, comparison, and audit reports in HTML and PDF; XLSX workbooks; file-name templates; no overwriting; branding. PSFWidget's renderers sign the footer "by PSFWidget"; MicrotubuleWidget's name and version are prefixed (upstream request 3). Not yet reviewed by the facility (VAL-09) |
 | T6.5 Automation [AUT-02, AUT-03], GLP [QA-02 … QA-05] | Not started | M4c |
 
 ## 7. Test summary
 
-227 tests, 97% coverage (branch) of the package; the full suite takes about
-4 minutes. Requirement-tagged tests now also cover THE-01 … THE-05,
-CMP-01 … CMP-07, and TRK-01 … TRK-06.
+233 tests, 96% coverage (branch) of the package; the full suite takes about
+5 minutes. Requirement-tagged tests now also cover THE-01 … THE-05,
+CMP-01 … CMP-07, TRK-01 … TRK-06, and REP-01 … REP-07.
 
 ## 8. Outstanding and waiting on whom
 
@@ -113,7 +113,6 @@ CMP-01 … CMP-07, and TRK-01 … TRK-06.
 
 ## 9. Next
 
-M4a (results database and tracking) is done. Next are M4b (session, pair,
-trend, and comparison reports; XLSX) and M4c (automation and GLP), then M5
-(napari GUI). When the reference files arrive: M1 golden fixtures per format,
+M4a (results database and tracking) and M4b (reports) are done. Next is
+M4c (automation and GLP), then M5 (napari GUI). When the reference files arrive: M1 golden fixtures per format,
 vendor processing metadata, raw-link checks, and the first look at real data.

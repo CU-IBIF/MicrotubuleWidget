@@ -409,6 +409,72 @@ def _run_compare(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+# ---------------------------------------------------------------- report (REP-03, QA-06)
+
+
+def _run_report(args: argparse.Namespace) -> int:
+    from microtubulewidget.cli import report_options
+    from microtubulewidget.report.database import (
+        build_audit_report,
+        build_comparison_report,
+        build_trend_report,
+    )
+    from microtubulewidget.report.publish import (
+        DEFAULT_DATABASE_TEMPLATE,
+        base_path,
+        write_report,
+    )
+
+    options = report_options(args)
+    if not options.formats:
+        options = type(options)(
+            formats=frozenset({"html"}),
+            page_size=options.page_size,
+            template=options.template,
+            branding=options.branding,
+        )
+    since = parse_time(args.since) if args.since else None
+    until = parse_time(args.until) if args.until else None
+    with ResultsStore(args.db, create=False) as store:
+        if args.kind == "trend":
+            fields, pairs = selected(store, args)
+            report = build_trend_report(
+                store,
+                fields,
+                pairs,
+                profile=_profile(args),
+                metrics=args.metrics or (),
+                since=since,
+                until=until,
+                branding=options.branding,
+            )
+            instrument = args.instrument or (fields[0].instrument_id if fields else None)
+        elif args.kind == "comparison":
+            report = build_comparison_report(
+                store, since=since, until=until, branding=options.branding
+            )
+            instrument = None
+        else:
+            report = build_audit_report(store, since=since, until=until, branding=options.branding)
+            instrument = None
+    base = base_path(
+        Path(args.out),
+        options.template or DEFAULT_DATABASE_TEMPLATE,
+        instrument=instrument,
+        objective=None,
+        acquired=until,
+        file_stem=Path(args.db).stem,
+        series=0,
+        session=None,
+        kind=args.kind,
+    )
+    for path in write_report(report, base, options):
+        print(f"wrote {path}")
+    status = "" if report.status is None else f" ({report.status.value})"
+    print(f"{report.title}{status}")
+    return EXIT_OK
+
+
 # ---------------------------------------------------------------- parsers
 
 
@@ -517,6 +583,27 @@ def add_parsers(commands: Any) -> None:
     audit.add_argument("--until", help="last date or time to include (ISO)")
     audit.add_argument("--csv", metavar="FILE", help="write CSV instead of printing")
     audit.set_defaults(run=_run_audit)
+
+    from microtubulewidget.cli import add_report_options
+
+    report = commands.add_parser(
+        "report",
+        help="trend, comparison, or audit report from the results database",
+        description=(
+            "Reports from the results database: trend (REP-03), comparison (CMP-06), and "
+            "audit review (QA-06). Field and pair reports come from analyze and pair --report."
+        ),
+    )
+    report.add_argument("kind", choices=("trend", "comparison", "audit"))
+    _database(report)
+    _filters(report)
+    report.add_argument("--profile", help="microtubule profile with [tracking] and [spec]")
+    report.add_argument("--metric", dest="metrics", action="append", help="tracked metric")
+    report.add_argument("--since", help="first date (ISO)")
+    report.add_argument("--until", help="last date (ISO)")
+    report.add_argument("--out", default=".", metavar="DIR", help="output folder")
+    add_report_options(report, workbook=False)
+    report.set_defaults(run=_run_report)
 
     compare = commands.add_parser(
         "compare",

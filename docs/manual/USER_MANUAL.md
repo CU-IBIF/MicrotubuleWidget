@@ -75,9 +75,12 @@ acquire (SOP) → open in napari or drop in a watch folder → choose tubulin ch
 MicrotubuleWidget needs Python 3.12 or newer and installs PSFWidget with it.
 
 ```bash
-python -m pip install "microtubulewidget[napari] @ git+https://github.com/CU-IBIF/MicrotubuleWidget.git"
+python -m pip install "microtubulewidget[napari,reports] @ git+https://github.com/CU-IBIF/MicrotubuleWidget.git"
 mtwidget selftest
 ```
+
+The `reports` extra (matplotlib, reportlab, openpyxl) is needed for report
+figures, PDF, and XLSX; `charts` alone (matplotlib) for control charts.
 
 If PSFWidget is already installed, the same environment is used; the
 self-test fails with a clear message if the installed PSFWidget version is
@@ -281,10 +284,11 @@ mtwidget approve results/2027/.../report.pdf --meaning reviewed --db mt.sqlite
 mtwidget selftest --out iqoq/
 ```
 
-Available now (M1–M4a): `info`, `analyze`, `pair`, `track` (list, status,
-chart, event, exclude, include, export, backup, import, audit), and
-`compare`. Reports (`--report`, `--xlsx`, `report`), `run`, `approve`,
-`verify`, and `selftest` are planned.
+Available now (M1–M4b): `info`, `analyze`, `pair` (with `--report` and
+`--xlsx`), `track` (list, status, chart, event, exclude, include, export,
+backup, import, audit), `compare`, and `report` (trend, comparison, audit).
+`run`, `watch`, `check-config`, `approve`, `verify`, and `selftest` are
+planned.
 
 Options of `info` and `analyze`:
 
@@ -531,17 +535,41 @@ rules it broke, and the spec limit.
 
 ## 10. Reports and exports
 
-| Report | Contents |
-|---|---|
-| Session | Metadata and processing; overview with accepted/rejected segments; counts by reason; width summaries and histograms; example cross-sections; average profiles vs predicted and bead-predicted; field dependence; checks; status; segment table sample; provenance |
-| Pair | Registered images; matched segments; ratio plot; improvement factors; bleaching check; theory |
-| Trend | Levey-Jennings charts, violations, events, summary for a configuration or pair |
-| Comparison | All configurations in a period side by side |
+| Report | Made by | Contents |
+|---|---|---|
+| Field (session) | `analyze --report` | Status; widths against predicted and bead-predicted; counts by reason; spec limits; latest Westgard status (with `--db`); overview with accepted segments green and rejected segments coloured by reason; width histograms; example cross-sections with fits; average profiles against predicted and bead-predicted; field dependence (width against focus depth and distance from the centre); sampling and saturation checks; a sample of the segment table; metadata with origins; provenance [REP-01] |
+| Pair | `pair --report` | Status; improvement factors with CIs and tests; spec limits; registration; both images with matched segments; per-segment ratio plot; bleaching check; theory; matched segments; provenance [REP-02] |
+| Trend | `report trend` | Per configuration and pair configuration: latest status of each tracked metric, every warning and rejection, events, Levey-Jennings charts, fading-slide warning [REP-03] |
+| Comparison | `report comparison` | All configurations of a period side by side with predicted and bead-predicted widths; pair improvements [CMP-06] |
+| Audit review | `report audit` | Audit entries of a period by action and user; exclusions, events, approvals, imports, backups [QA-06] |
 
-HTML (single file) and PDF; CSV and XLSX of stations, segments, fields, and
-pairs; centrelines as CSV. Output folders follow templates such as
-`{instrument}/{yyyy}/{date}_{file_stem}_s{series}`; files are never
-overwritten [REP-01 … REP-06].
+```bash
+mtwidget analyze cells.czi --profile lsm980-mt.toml --db mt.sqlite --out results/ \
+    --report html,pdf --xlsx --facility "Imaging Facility" --logo logo.png
+mtwidget report trend --db mt.sqlite --instrument lsm980 --since 2027-01-01 \
+    --profile lsm980-mt.toml --out reports/ --report html,pdf
+mtwidget report comparison --db mt.sqlite --since 2027-01-01 --until 2027-01-31 --out reports/
+mtwidget report audit --db mt.sqlite --since 2027-01-01 --out reports/ --report pdf
+```
+
+Reports are self-contained HTML (figures embedded) and PDF (`--page-size
+letter` or `a4`), built with PSFWidget's report styling; `--facility`,
+`--logo`, and `--footer` brand them [REP-04, REP-07]. Each carries an
+overall status (PASS, WARNING, FAIL, or NOT EVALUATED) and its provenance:
+versions, settings, profile hashes, source names and hashes, operator, and
+time [REP-06]. `report` writes HTML unless `--report` says otherwise.
+
+`--xlsx` writes a workbook beside the report: for a field the sheets Field,
+Segments, Stations, Profiles, and Inputs; for a pair Pair (matched
+segments), Summary, and both images' segments. The CSV tables of §7 are
+written in any case; centrelines are only in CSV.
+
+Report files are named by `--report-template`, a path below `--out` with the
+tokens `{instrument}`, `{objective}`, `{date}`, `{yyyy}`, `{mm}`, `{dd}`,
+`{file_stem}`, `{series}`, `{session}`, and `{kind}` (default
+`{file_stem}_s{series}_report` for fields, `{file_stem}_pair_report` for
+pairs, `{kind}_{date}` for database reports). Existing files are never
+overwritten: `_2`, `_3`, … is added [REP-05, QA-04].
 
 ## 11. Unattended runs
 

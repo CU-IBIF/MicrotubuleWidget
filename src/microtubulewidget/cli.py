@@ -143,6 +143,44 @@ def _add_analysis_options(command: argparse.ArgumentParser) -> None:
         action="store_true",
         help=f"exit with {EXIT_SPEC_FAIL} if a spec limit failed",
     )
+    add_report_options(command)
+
+
+def add_report_options(command: argparse.ArgumentParser, *, workbook: bool = True) -> None:
+    """Options of the reports: formats, workbook, page, file names, branding (REP-04 … REP-07)."""
+    command.add_argument(
+        "--report", metavar="FORMATS", help="write the report: html, pdf, or html,pdf"
+    )
+    if workbook:
+        command.add_argument("--xlsx", action="store_true", help="also write an Excel workbook")
+    command.add_argument(
+        "--report-template",
+        metavar="TEMPLATE",
+        help="report file name below --out, with {instrument}, {date}, {file_stem}, ... tokens",
+    )
+    command.add_argument("--page-size", choices=("letter", "a4"), default="letter")
+    command.add_argument("--facility", help="facility name on the report")
+    command.add_argument("--logo", help="logo (PNG or JPEG) on the report")
+    command.add_argument("--footer", help="footer text on every page")
+
+
+def report_options(args: argparse.Namespace) -> Any:
+    """Return the report options of the command line."""
+    from psfwidget.report.document import Branding
+
+    from microtubulewidget.report.publish import ReportOptions, parse_formats
+
+    return ReportOptions(
+        formats=parse_formats(args.report),
+        xlsx=bool(getattr(args, "xlsx", False)),
+        page_size=args.page_size,
+        template=args.report_template,
+        branding=Branding(
+            facility=args.facility or "",
+            logo=None if args.logo is None else Path(args.logo),
+            footer=args.footer or "",
+        ),
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -700,6 +738,45 @@ def _record_field(args: argparse.Namespace, store: Any, done: Analysed) -> int |
     return int(recorded.session_id)
 
 
+STATE_TEXT = {"none": "no control limits yet", "ok": "ok"}
+
+
+def _tracking_rows(store: Any, done: Analysed) -> tuple[list[tuple[str, str, str]], str]:
+    """Latest control status of each tracked metric of the field's configuration (REP-01)."""
+    from microtubulewidget.tracking.control import (
+        SEVERITY_ORDER,
+        field_series,
+        tracking_settings,
+    )
+    from microtubulewidget.tracking.metrics import PAIR_METRICS
+    from microtubulewidget.tracking.record import configuration_of
+
+    profile = done.opened.profile
+    settings = tracking_settings(profile)
+    spec = profile.spec if profile else None
+    configuration = configuration_of(done)
+    rows, worst = [], "none"
+    for metric in settings.metrics:
+        if metric in PAIR_METRICS:
+            continue
+        latest = field_series(store, configuration, metric, settings, spec).latest
+        if latest is None or latest.session.value is None:
+            continue
+        rules = ", ".join(sorted(r.value for r in latest.violations))
+        z = "" if latest.z is None else f" (z {latest.z:+.2f})"
+        rows.append(
+            (
+                metric,
+                f"{latest.session.value:.4g}",
+                f"{STATE_TEXT.get(latest.severity, latest.severity)}{z}"
+                f"{f'; {rules}' if rules else ''}",
+            )
+        )
+        if SEVERITY_ORDER[latest.severity] > SEVERITY_ORDER[worst]:
+            worst = latest.severity
+    return rows, worst
+
+
 def _open_store(args: argparse.Namespace) -> Any:
     from microtubulewidget.tracking.store import ResultsStore
 
@@ -709,6 +786,7 @@ def _open_store(args: argparse.Namespace) -> Any:
 def _check_inputs(args: argparse.Namespace) -> None:
     if args.psf_db and not Path(args.psf_db).is_file():
         raise BeadLinkError(f"PSFWidget database not found: {args.psf_db}")
+    report_options(args)  # invalid report options fail before the analysis
     if args.db:  # fail before a long analysis if the database cannot be used
         _open_store(args).close()
 
@@ -723,9 +801,28 @@ def _run_analyze(args: argparse.Namespace) -> int:
 
         configuration_of(done)
     _write_field(args, done)
+    session_id: int | None = None
+    tracking: list[tuple[str, str, str]] = []
+    severity = "none"
     if args.db:
         with _open_store(args) as store:
-            _record_field(args, store, done)
+            session_id = _record_field(args, store, done)
+            tracking, severity = _tracking_rows(store, done)
+    options = report_options(args)
+    if options.wanted:
+        from microtubulewidget.report.publish import publish_field
+        from microtubulewidget.tracking.store import user_name
+
+        for path in publish_field(
+            done,
+            args.out,
+            options,
+            session_id=session_id,
+            operator=user_name(args.user),
+            tracking=tracking,
+            tracking_severity=severity,
+        ):
+            print(f"  wrote {path}")
     failed = done.expectations.spec_status == "fail"
     return EXIT_SPEC_FAIL if args.fail_on_spec and failed else EXIT_OK
 
@@ -870,6 +967,8 @@ def _run_pair(args: argparse.Namespace) -> int:
     print(format_pair_text(pair))
     for path in written:
         print(f"  wrote {path}")
+    ids: list[int | None] = [None, None]
+    pair_id: int | None = None
     if args.db:
         from microtubulewidget.tracking.record import pair_record
 
@@ -877,6 +976,22 @@ def _run_pair(args: argparse.Namespace) -> int:
             ids = [_record_field(side_args[s], store, sides[s]) for s in ("reference", "enhanced")]
             pair_id = store.record_pair(pair_record(pair, ids[0], ids[1]), user=args.user)  # type: ignore[arg-type]
         print(f"  recorded pair {pair_id}")
+    options = report_options(args)
+    if options.wanted:
+        from microtubulewidget.report.publish import publish_pair
+        from microtubulewidget.tracking.store import user_name
+
+        for path in publish_pair(
+            pair,
+            ref,
+            enh,
+            args.out,
+            options,
+            pair_id=pair_id,
+            session_ids=(ids[0], ids[1]),
+            operator=user_name(args.user),
+        ):
+            print(f"  wrote {path}")
     failed = "fail" in (
         pair.spec_status,
         ref.expectations.spec_status,
@@ -895,6 +1010,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     from psfwidget.io import InvalidMetadataError, UnsupportedFileError
     from psfwidget.profiles import ProfileError
 
+    from microtubulewidget.report.figures import FigureError
     from microtubulewidget.tracking.schema import SchemaError
     from microtubulewidget.tracking.store import TrackingError
 
@@ -902,6 +1018,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         require_compatible_psfwidget()
         return int(args.run(args))
     except (
+        FigureError,
         TrackingError,
         SchemaError,
         FileExistsError,

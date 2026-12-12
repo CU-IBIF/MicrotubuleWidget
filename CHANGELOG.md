@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### M4b (reports and workbooks)
+
+- `analyze --report html,pdf` and `pair --report`: field and pair reports
+  with figures (overview by rejection reason, histograms, cross-sections,
+  profiles, field dependence; registered pair, ratio plot), status, and
+  provenance (REP-01, REP-02, REP-06). `--xlsx` writes a workbook (REP-04).
+- `mtwidget report trend|comparison|audit` (REP-03, CMP-06, QA-06).
+- File-name templates (`--report-template`) and no overwriting (REP-05);
+  page size and branding (`--facility`, `--logo`, `--footer`; REP-07).
+- Optional `reports` extra (matplotlib, reportlab, openpyxl).
+
 ### M4a (results database and tracking)
 
 - Results database (`microtubulewidget.tracking`): MicrotubuleWidget's own

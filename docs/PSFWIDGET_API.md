@@ -23,6 +23,9 @@ module and name listed under *Used now* is still there.
 | `psfwidget.tracking.settings` | `TrackingSettings` | `[tracking]` of the microtubule profile (baseline sessions, metrics, rules) |
 | `psfwidget.tracking.westgard` | `parse_rules`, `ALL_RULES` | Checking `[tracking] rules` |
 | `psfwidget.tracking.chart` | `draw`, `ChartError` | `mtwidget track chart`: Levey-Jennings charts (needs the `charts` extra, matplotlib) |
+| `psfwidget.report.document` | `Report`, `Heading`, `Paragraph`, `KeyValues`, `Table`, `Figure`, `StatusLine`, `PageBreak`, `Status`, `Branding`, `worst` | `report`: every report is built from PSFWidget's blocks, so styling and branding are PSFWidget's (REP-07) |
+| `psfwidget.report.render_html`, `.publish`, `.paths` | `render_html`, `write_report`, `REPORT_FORMATS`, `check_template`, `token_values`, `render`, `unique`, `TemplateError` | HTML and PDF rendering, file-name templates, no overwriting (REP-04, REP-05) |
+| `psfwidget.tracking.chart` | `metric_label`, `SURFACE`, `INK`, `INK_MUTED`, `GRID`, `SERIES`, `WARNING`, `CRITICAL` | Chart captions; the colours of the report figures |
 | `psfwidget.automation.backup` | `is_network_path` | The results database refuses a network share (NFR-12) |
 | `psfwidget.analysis` | `saturation_level`, `inferred_saturation` | Detector saturation level of the stack and of a linked raw image (SEG-07, IMP-07), read the same way as for beads |
 | `psfwidget.io` | `read_stack`, `list_series`, `parse_assignments`, `ImageStack.with_metadata`, `AcquisitionMetadata`, `ChannelMetadata`, `Sourced`, `Modality`, `InvalidMetadataError`, `UnsupportedFileError` | Reading files and series (IMP-01, IMP-02), `--set` overrides, metadata with sources (IMP-04, IMP-06), role emission and mountant RI from the microtubule profile, exit codes |
@@ -56,3 +59,7 @@ the user's database untouched, so `beadlink.snapshot` opens it with SQLite
    migration, no file creation), for THE-03.
 2. A reusable series-selection dialog outside the Qt-only module, or making
    it part of the public API, for IMP-02 in the GUI.
+3. A way to name the generating program in reports: `render_html` and
+   `render_pdf` write "Generated … by PSFWidget" in the footer and set the PDF
+   author to PSFWidget. MicrotubuleWidget prefixes its name and version to the
+   footer meanwhile (REP-06).
