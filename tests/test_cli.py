@@ -451,3 +451,111 @@ def test_pair_command(
     assert main([*args, "--psf-db", str(tmp_path / "none.sqlite")]) == EXIT_ERROR
     bare = ["pair", str(pair_files["conf"]), str(pair_files["sr"]), "--out", str(tmp_path)]
     assert main(bare) == EXIT_NOT_READY
+
+
+@pytest.mark.req("TRK-01", "TRK-02", "TRK-04", "QA-01", "AUT-01")
+def test_analyze_records_in_database(
+    cells: dict[str, Path], tiff: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from microtubulewidget.tracking.store import ResultsStore
+
+    db = tmp_path / "results.sqlite"
+    args = [
+        "analyze",
+        str(cells["cells"]),
+        "--profile",
+        str(cells["mt"]),
+        *CELL_METADATA,
+        "--db",
+        str(db),
+        "--user",
+        "qa",
+        "--slide",
+        "BPAE-1",
+    ]
+    assert main([*args, "--out", str(tmp_path / "a")]) == EXIT_OK
+    out = capsys.readouterr().out
+    assert "recorded session 1 (scope" in out
+    # The same file is not recorded twice unless asked; a new slide adds an event.
+    assert main([*args, "--out", str(tmp_path / "b")]) == EXIT_OK
+    assert "already recorded as session 1" in capsys.readouterr().out
+    again = [*args[:-1], "BPAE-2", "--record-again", "--out", str(tmp_path / "c")]
+    assert main(again) == EXIT_OK
+    out = capsys.readouterr().out
+    assert "recorded session 2" in out
+    assert "event: slide changed from BPAE-1 to BPAE-2" in out
+    with ResultsStore(db) as store:
+        session = store.session(2)
+        assert session["recorded_by"] == "qa"
+        assert session["slide_id"] == "BPAE-2"
+        assert len(session["file_sha256"]) == 64
+        assert (store.session_metrics(1)["lateral_width_mean"].n or 0) > 0
+        (configuration,) = store.configurations()
+        assert configuration.instrument_id == "scope"
+        assert configuration.processing == "raw"
+    # Without an instrument id the field cannot be filed; nothing is written.
+    bare = ["analyze", str(tiff), *METADATA, "--no-hash", "--db", str(db)]
+    assert main([*bare, "--out", str(tmp_path / "d")]) == EXIT_ERROR
+    assert "instrument id" in capsys.readouterr().err
+    assert not (tmp_path / "d").exists()
+    # A PSFWidget database is refused as the results database.
+    from psfwidget.tracking.store import ResultsDatabase
+
+    psf = tmp_path / "psf.sqlite"
+    ResultsDatabase(psf).close()
+    assert main([*args, "--out", str(tmp_path / "e"), "--db", str(psf)]) == EXIT_ERROR
+    assert "PSFWidget" in capsys.readouterr().err
+    # --fail-on-spec: a strict limit fails the field (exit 3).
+    strict = (
+        cells["mt"]
+        .read_text(encoding="utf-8")
+        .replace("lateral_width_nm_max = 260", "lateral_width_nm_max = 50")
+    )
+    (tmp_path / "strict.toml").write_text(strict, encoding="utf-8")
+    (tmp_path / "scope.toml").write_text(INSTRUMENT, encoding="utf-8")
+    spec = [
+        "analyze",
+        str(cells["cells"]),
+        "--profile",
+        str(tmp_path / "strict.toml"),
+        *CELL_METADATA,
+        "--no-hash",
+        "--out",
+        str(tmp_path / "f"),
+    ]
+    assert main(spec) == EXIT_OK
+    assert main([*spec, "--overwrite", "--fail-on-spec"]) == 3
+
+
+@pytest.mark.req("TRK-01", "CMP-06")
+def test_pair_records_in_database(
+    pair_files: dict[str, Path], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from microtubulewidget.tracking.store import ResultsStore
+
+    db = tmp_path / "results.sqlite"
+    args = [
+        "pair",
+        str(pair_files["conf"]),
+        str(pair_files["sr"]),
+        "--profile",
+        str(pair_files["mt"]),
+        *PAIR_METADATA,
+        "--out",
+        str(tmp_path),
+        "--no-hash",
+        "--db",
+        str(db),
+    ]
+    assert main(args) == EXIT_OK
+    out = capsys.readouterr().out
+    assert "recorded session 1" in out
+    assert "recorded session 2" in out
+    assert "recorded pair 1" in out
+    with ResultsStore(db) as store:
+        (pc,) = store.pair_configurations()
+        assert pc.enhanced.enhancement == "Airyscan"
+        values = store.pair_metric_values(1)
+        assert values["improvement_lateral"].value == pytest.approx(1.405, rel=0.02)
+    assert main(["compare", "--db", str(db)]) == EXIT_OK
+    assert "1 pairs; improvement lateral 1.4" in capsys.readouterr().out

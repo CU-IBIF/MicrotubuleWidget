@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+### M4a (results database and tracking)
+
+- Results database (`microtubulewidget.tracking`): MicrotubuleWidget's own
+  append-only SQLite file with sessions, field metrics, segments, pairs,
+  events, exclusions, approvals, and an audit log (TRK-01, TRK-02, QA-06).
+  Network shares are refused (NFR-12); a PSFWidget database is recognised
+  and refused.
+- `analyze` and `pair` take `--db`, `--slide`, `--user`, `--record-again`,
+  and `--fail-on-spec` (exit 3). A file already recorded is not recorded
+  twice.
+- A slide change of an instrument adds an event (TRK-04); a low signal
+  level warns of a fading slide (TRK-05).
+- `mtwidget track` (list, status, chart, event, exclude, include, export,
+  backup, import, audit) on PSFWidget's control engine (TRK-03, TRK-06);
+  `mtwidget compare` (CMP-06).
+- `[tracking]` gains `metrics`, `rules`, and `signal_warning_fraction`;
+  `baseline_sessions` must be at least 5, as in PSFWidget.
+- Optional `charts` extra (matplotlib).
+
 ### M3b (modality comparison)
 
 - `mtwidget pair REFERENCE ENHANCED`: analyses both images, registers them,

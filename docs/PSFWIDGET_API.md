@@ -9,7 +9,7 @@ PSFWidget defines as the modules listed in its `tools/build_api_docs.py`
 name without a leading underscore. `tests/test_compat.py` checks that every
 module and name listed under *Used now* is still there.
 
-## Used now (M1–M3)
+## Used now (M1–M4a)
 
 | Module | Names | Used for |
 |---|---|---|
@@ -18,6 +18,12 @@ module and name listed under *Used now* is still there.
 | `psfwidget.theory.psf3d` | `theoretical_psf` | `theory.predict.predict_width`: the 3-D model PSF, summed along the filament to the LSF (THE-01). Needs equal y and x steps |
 | `psfwidget.tracking.store` | `ResultsDatabase`, `configurations_matching`, `ResultsDatabase.points` | `beadlink`: bead sessions of a configuration and their FWHMs (THE-03), read from a snapshot (below) |
 | `psfwidget.tracking.schema` | `SchemaError` | An unreadable database is reported as such |
+| `psfwidget.tracking.store` | `Configuration`, `SessionPoint`, `Event`, `EventKind`, `channel_key` | `tracking`: MicrotubuleWidget's own results are converted to PSFWidget's types so its control engine runs on them (TRK-02, TRK-03); the channel key of a configuration |
+| `psfwidget.tracking.control` | `control_series`, `ControlSeries`, `SpecLine`, `BaselineMethod` | `tracking.control`: baselines, rebaselining events, Westgard evaluation and trend of every tracked metric (TRK-03); spec lines from the microtubule profile |
+| `psfwidget.tracking.settings` | `TrackingSettings` | `[tracking]` of the microtubule profile (baseline sessions, metrics, rules) |
+| `psfwidget.tracking.westgard` | `parse_rules`, `ALL_RULES` | Checking `[tracking] rules` |
+| `psfwidget.tracking.chart` | `draw`, `ChartError` | `mtwidget track chart`: Levey-Jennings charts (needs the `charts` extra, matplotlib) |
+| `psfwidget.automation.backup` | `is_network_path` | The results database refuses a network share (NFR-12) |
 | `psfwidget.analysis` | `saturation_level`, `inferred_saturation` | Detector saturation level of the stack and of a linked raw image (SEG-07, IMP-07), read the same way as for beads |
 | `psfwidget.io` | `read_stack`, `list_series`, `parse_assignments`, `ImageStack.with_metadata`, `AcquisitionMetadata`, `ChannelMetadata`, `Sourced`, `Modality`, `InvalidMetadataError`, `UnsupportedFileError` | Reading files and series (IMP-01, IMP-02), `--set` overrides, metadata with sources (IMP-04, IMP-06), role emission and mountant RI from the microtubule profile, exit codes |
 | `psfwidget.profiles` | `load_profile`, `InstrumentProfile`, `ChannelPreset.matches`, `ProfileError` | The instrument profile a microtubule profile refers to (IMP-09); channel roles by preset (IMP-03) |
@@ -40,7 +46,7 @@ the user's database untouched, so `beadlink.snapshot` opens it with SQLite
 |---|---|---|---|
 | M5 GUI | `psfwidget.napari` series dialog | — | **No** (Qt widgets are not in PSFWidget's API). Upstream request, or a small dialog of our own |
 | M2 synthetic | `psfwidget.synthetic` | — | Yes, but its camera is coupled to bead rendering; MicrotubuleWidget keeps an equivalent `CameraSpec` |
-| M4 tracking | `psfwidget.tracking.control`, `.westgard`, `.chart`, `.merge` | Baselines, Levey-Jennings series, Westgard rules, charts, import | Yes |
+| M4 tracking | `psfwidget.tracking.merge` | Not used: its merge is tied to PSFWidget's schema, so `ResultsStore.merge` is MicrotubuleWidget's own (by UUID, idempotent) | Yes |
 | M4 reports | `psfwidget.report.document`, `.publish`, `.paths`, `.status` | Report model, HTML/PDF rendering, path templates, status | Yes |
 | M4 automation | `psfwidget.automation.config`, `.schedule`, `.runner`, `.backup`, `.glp` | Schedules, runs, backups, GLP helpers | Yes; whether the runner can drive another package's analysis is checked when M4 starts |
 

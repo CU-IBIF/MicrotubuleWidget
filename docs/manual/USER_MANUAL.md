@@ -281,8 +281,10 @@ mtwidget approve results/2027/.../report.pdf --meaning reviewed --db mt.sqlite
 mtwidget selftest --out iqoq/
 ```
 
-Available now (M1–M3): `info`, `analyze`, and `pair`. The other commands above are
-planned.
+Available now (M1–M4a): `info`, `analyze`, `pair`, `track` (list, status,
+chart, event, exclude, include, export, backup, import, audit), and
+`compare`. Reports (`--report`, `--xlsx`, `report`), `run`, `approve`,
+`verify`, and `selftest` are planned.
 
 Options of `info` and `analyze`:
 
@@ -295,6 +297,19 @@ Options of `info` and `analyze`:
 | `--tubulin N` (`--channel N`), `--nucleus N`, `--actin N` | Channel of a role, instead of the profile's roles, the emission, or the channel name [IMP-03] |
 | `--processing ID` | Processing of the image: a profile processing id, `raw`, or a description [IMP-05] |
 | `--no-hash` | Skip the SHA-256 of the files |
+
+`analyze` and `pair` also take:
+
+| Option | Meaning |
+|---|---|
+| `--db FILE` | Record the results in this results database (§9), created if new [TRK-01] |
+| `--slide ID` | Slide id, instead of the profile's `[sample] slide_id` [TRK-04] |
+| `--user NAME` | Name recorded with the results and in the audit log (default: the login name) |
+| `--record-again` | Record a file again that is already in the database (same SHA-256, series, time point, tile, and channel); without it the earlier session is kept |
+| `--fail-on-spec` | Exit with 3 if a spec limit failed |
+
+Recording needs the instrument id (from the profile, or
+`--set instrument_id=...`); without it nothing is written.
 
 `analyze` also takes `--raw FILE` (and `--raw-series N`): the raw acquisition
 of a processed image, on which saturation is then judged [IMP-07]. The raw
@@ -467,14 +482,52 @@ no spec limits and no control limits yet.
 
 ## 9. Tracking over time
 
-Identical to PSFWidget (baselines from the first 20 valid sessions; Westgard
-rules 1₂ₛ, 1₃ₛ, 2₂ₛ, R₄ₛ, 4₁ₛ, 10ₓ; events and re-baselining; exclusions
-with reasons) [TRK-03]. Two additions:
+Results go to MicrotubuleWidget's own results database, one SQLite file kept
+on the local disk (a network share is refused; back it up there instead)
+[TRK-01, NFR-12]. As in PSFWidget, nothing in it is ever changed or deleted:
+corrections are new rows (an exclusion, an inclusion, an event), and every
+change is in the audit log. A PSFWidget bead database cannot be used as the
+results database; it is read with `--psf-db`.
+
+Results are tracked per configuration: instrument, objective, channel,
+modality, resolution enhancement, and processing [TRK-02]; pairs per pair of
+configurations. The control engine is PSFWidget's (baselines from the first
+20 valid sessions; Westgard rules 1₂ₛ, 1₃ₛ, 2₂ₛ, R₄ₛ, 4₁ₛ, 10ₓ; events and
+re-baselining; exclusions with reasons) [TRK-03]. Two additions:
 
 - **Slide changes** are events created automatically when the slide ID
-  changes, recommending new limits [TRK-04].
+  of an instrument changes; the status recommends new limits [TRK-04].
 - **Signal level** is tracked as a covariate; a fall below 50% of baseline
-  warns that the slide is fading [TRK-05].
+  (`[tracking] signal_warning_fraction`) warns that the slide is fading
+  [TRK-05].
+
+```bash
+mtwidget track list --db mt.sqlite                       # configurations and pairs
+mtwidget track status --db mt.sqlite --profile lsm980-mt.toml [--fail-on-rejection]
+mtwidget track chart --db mt.sqlite --metric lateral_width_mean --out charts/
+mtwidget track event --db mt.sqlite --instrument lsm980 --kind service \
+    --description "pinhole realigned" --rebaseline [--baseline-sessions 10]
+mtwidget track exclude --db mt.sqlite --session 12 --reason "slide dried out"
+mtwidget track include --db mt.sqlite --session 12 --reason "checked: fine"
+mtwidget track export --db mt.sqlite --out all.csv       # every metric, long table
+mtwidget track backup --db mt.sqlite --out /net/qc/mt-2027-01-31.sqlite
+mtwidget track import site2.sqlite --db mt.sqlite [--dry-run]
+mtwidget track audit --db mt.sqlite --since 2027-01-01 [--csv audit.csv]
+```
+
+`--instrument`, `--objective`, and `--channel` narrow `status` and `chart`.
+`event --rebaseline` takes the new baseline from the next N sessions
+(`--baseline-sessions`), a date range (`--baseline-range START END`), or
+target values (`--target lateral_width_mean=190,6`). `backup` checks the copy
+(integrity and row counts) and prints its SHA-256 [TRK-06]. `import` merges
+another MicrotubuleWidget database: rows already present (by their UUID) are
+skipped, so importing twice copies nothing. Charts need the `charts` extra
+(`pip install "microtubulewidget[charts]"`).
+
+`track status` shows the latest value of each tracked metric (`[tracking]
+metrics`, default `lateral_width_mean`, `axial_width_mean`, `signal_level`;
+for pairs `improvement_lateral`, `improvement_axial`) with its z-score, the
+rules it broke, and the spec limit.
 
 ## 10. Reports and exports
 

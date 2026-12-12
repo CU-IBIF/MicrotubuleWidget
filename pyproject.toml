@@ -42,10 +42,15 @@ mtwidget = "microtubulewidget.cli:main"
 microtubulewidget = "microtubulewidget.napari:napari.yaml"
 
 [project.optional-dependencies]
+# Control charts (mtwidget track chart) and the reports' figures.
+charts = [
+    "matplotlib>=3.8",
+]
 napari = [
     "napari[pyside6]>=0.5",
 ]
 test = [
+    "microtubulewidget[charts]",
     "pytest>=8.0",
     "pytest-cov>=5.0",
 ]

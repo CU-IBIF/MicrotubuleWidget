@@ -275,7 +275,8 @@ def centreline_rows(result: FieldResult) -> list[tuple[Any, ...]]:
     return rows
 
 
-def _software() -> dict[str, str | None]:
+def software_versions() -> dict[str, str | None]:
+    """Return the versions of MicrotubuleWidget and PSFWidget (QA-03)."""
     try:
         from importlib.metadata import version
 
@@ -292,7 +293,7 @@ def run_record(
 ) -> dict[str, Any]:
     """Return the run record: versions, inputs, settings, checks, counts, and expectations."""
     return {
-        "software": _software(),
+        "software": software_versions(),
         "inputs": inputs or {},
         "voxel_size_um": list(result.voxel_size_um),
         "expected_fwhm_um": {
@@ -356,7 +357,7 @@ def write_pair_outputs(
             raise FileExistsError(f"output exists (use --overwrite): {', '.join(existing)}")
     rows = [tuple(m.as_row()[c] for c in PAIR_SEGMENT_COLUMNS) for m in pair.matches]
     _write(segments, PAIR_SEGMENT_COLUMNS, rows)
-    data = {"software": _software(), "inputs": inputs or {}, "pair": pair.as_dict()}
+    data = {"software": software_versions(), "inputs": inputs or {}, "pair": pair.as_dict()}
     record.write_text(
         json.dumps(_finite(data), indent=2, sort_keys=True, allow_nan=False, default=_json_default)
         + "\n",
@@ -451,6 +452,7 @@ __all__ = [
     "field_rows",
     "run_record",
     "segment_rows",
+    "software_versions",
     "station_rows",
     "write_outputs",
     "write_pair_outputs",

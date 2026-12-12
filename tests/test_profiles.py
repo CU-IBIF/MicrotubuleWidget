@@ -187,7 +187,7 @@ def test_example_profiles_are_valid(folder: Path, name: str) -> None:
         ({"analysis.nucleus_margin_um": -1}, "not be negative"),
         ({"spec.width_max": 3}, "unknown key"),
         ({"spec.lateral_width_nm_max": "260"}, "must be a number"),
-        ({"tracking.baseline_sessions": 1}, "≥ 2"),
+        ({"tracking.baseline_sessions": 1}, "≥ 5"),
         ({"profile.id": ""}, "non-empty string"),
         ({"profile.psf_profile": "missing.toml"}, "not found"),
         ({"sample": 3}, "must be a table"),

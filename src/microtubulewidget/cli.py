@@ -1,4 +1,4 @@
-"""Command line: ``mtwidget`` (AUT-01; ``info``, ``analyze``, and ``pair`` so far).
+"""Command line: ``mtwidget`` (AUT-01; ``info``, ``analyze``, ``pair``, ``track``, ``compare``).
 
 Files are read with PSFWidget's readers and instrument profiles, so metadata,
 profiles, and ``--set`` overrides work as in ``psfwidget``. The expected
@@ -61,6 +61,7 @@ from microtubulewidget.theory.predict import predict_width
 EXIT_OK = 0
 EXIT_NOT_READY = 1
 EXIT_ERROR = 2
+EXIT_SPEC_FAIL = 3
 
 
 class NotReadyError(Exception):
@@ -127,6 +128,21 @@ def _add_analysis_options(command: argparse.ArgumentParser) -> None:
     )
     command.add_argument("--out", default=".", help="output folder (default: current folder)")
     command.add_argument("--overwrite", action="store_true", help="replace existing outputs")
+    command.add_argument(
+        "--db", help="results database (SQLite) to record the results in (TRK-01)"
+    )
+    command.add_argument("--slide", help="slide id, instead of the profile's (TRK-04)")
+    command.add_argument("--user", help="name recorded with the results (default: login name)")
+    command.add_argument(
+        "--record-again",
+        action="store_true",
+        help="record a file that is already in the database",
+    )
+    command.add_argument(
+        "--fail-on-spec",
+        action="store_true",
+        help=f"exit with {EXIT_SPEC_FAIL} if a spec limit failed",
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -229,6 +245,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="signal drop between the images that warns of bleaching (default: %(default)g)",
     )
     pair.set_defaults(run=_run_pair)
+    from microtubulewidget.tracking.commands import add_parsers
+
+    add_parsers(commands)
     return parser
 
 
@@ -659,14 +678,56 @@ def _write_field(args: argparse.Namespace, done: Analysed) -> None:
         print(f"  wrote {path}")
 
 
-def _run_analyze(args: argparse.Namespace) -> int:
+def _record_field(args: argparse.Namespace, store: Any, done: Analysed) -> int | None:
+    """Record a field in the database unless it is there already; return its session id."""
+    from microtubulewidget.tracking.record import field_record
+
+    record = field_record(done, args.path, slide_id=args.slide)
+    if record.file_sha256 and not args.record_again:
+        found = store.find_recorded(
+            record.file_sha256, record.series, record.timepoint, record.tile, record.channel_index
+        )
+        if found:
+            print(
+                f"  {record.file_name} is already recorded as session {found[-1]}; not recorded "
+                "again (use --record-again)"
+            )
+            return int(found[-1])
+    recorded = store.record_field(record, user=args.user)
+    print(f"  recorded session {recorded.session_id} ({record.configuration.label})")
+    for note in recorded.notes:
+        print(f"  event: {note}")
+    return int(recorded.session_id)
+
+
+def _open_store(args: argparse.Namespace) -> Any:
+    from microtubulewidget.tracking.store import ResultsStore
+
+    return ResultsStore(args.db)
+
+
+def _check_inputs(args: argparse.Namespace) -> None:
     if args.psf_db and not Path(args.psf_db).is_file():
         raise BeadLinkError(f"PSFWidget database not found: {args.psf_db}")
+    if args.db:  # fail before a long analysis if the database cannot be used
+        _open_store(args).close()
+
+
+def _run_analyze(args: argparse.Namespace) -> int:
+    _check_inputs(args)
     done = analyse(args)
     if isinstance(done, int):
         return done
+    if args.db:  # fail before writing if the field cannot be filed (no instrument id)
+        from microtubulewidget.tracking.record import configuration_of
+
+        configuration_of(done)
     _write_field(args, done)
-    return EXIT_OK
+    if args.db:
+        with _open_store(args) as store:
+            _record_field(args, store, done)
+    failed = done.expectations.spec_status == "fail"
+    return EXIT_SPEC_FAIL if args.fail_on_spec and failed else EXIT_OK
 
 
 def _side_args(args: argparse.Namespace, side: str) -> argparse.Namespace:
@@ -751,8 +812,7 @@ def format_pair_text(pair: PairResult) -> str:
 
 
 def _run_pair(args: argparse.Namespace) -> int:
-    if args.psf_db and not Path(args.psf_db).is_file():
-        raise BeadLinkError(f"PSFWidget database not found: {args.psf_db}")
+    _check_inputs(args)
     if args.match_tolerance <= 0 or not 0 < args.match_coverage <= 1:
         raise ValueError("--match-tolerance must be positive and --match-coverage in (0, 1]")
     sides: dict[str, Analysed] = {}
@@ -792,6 +852,11 @@ def _run_pair(args: argparse.Namespace) -> int:
         max_signal_drop=args.max_signal_drop,
         notes=notes,
     )
+    if args.db:
+        from microtubulewidget.tracking.record import configuration_of
+
+        configuration_of(ref)
+        configuration_of(enh)
     for side in ("reference", "enhanced"):
         _write_field(side_args[side], sides[side])
     stem = f"{ref.stem}__{enh.stem}"
@@ -805,7 +870,19 @@ def _run_pair(args: argparse.Namespace) -> int:
     print(format_pair_text(pair))
     for path in written:
         print(f"  wrote {path}")
-    return EXIT_OK
+    if args.db:
+        from microtubulewidget.tracking.record import pair_record
+
+        with _open_store(args) as store:
+            ids = [_record_field(side_args[s], store, sides[s]) for s in ("reference", "enhanced")]
+            pair_id = store.record_pair(pair_record(pair, ids[0], ids[1]), user=args.user)  # type: ignore[arg-type]
+        print(f"  recorded pair {pair_id}")
+    failed = "fail" in (
+        pair.spec_status,
+        ref.expectations.spec_status,
+        enh.expectations.spec_status,
+    )
+    return EXIT_SPEC_FAIL if args.fail_on_spec and failed else EXIT_OK
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -818,10 +895,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     from psfwidget.io import InvalidMetadataError, UnsupportedFileError
     from psfwidget.profiles import ProfileError
 
+    from microtubulewidget.tracking.schema import SchemaError
+    from microtubulewidget.tracking.store import TrackingError
+
     try:
         require_compatible_psfwidget()
         return int(args.run(args))
     except (
+        TrackingError,
+        SchemaError,
         FileExistsError,
         FileNotFoundError,
         IncompatiblePSFWidgetError,

@@ -137,6 +137,12 @@ class MicrotubuleProfile:
     nucleus_margin_um: float = 1.0
     spec: Mapping[str, float] = field(default_factory=dict)
     baseline_sessions: int = 20
+    tracking_metrics: tuple[str, ...] = ()
+    """Metrics shown by ``track status``; empty for the default set."""
+    tracking_rules: tuple[str, ...] = ()
+    """Westgard rules; empty for all of PSFWidget's rules."""
+    signal_warning_fraction: float = 0.5
+    """Signal level below this fraction of its baseline warns of slide fading (TRK-05)."""
     sha256: str | None = None
 
     def processing_rule(self, rule_id: str) -> ProcessingRule:
@@ -367,10 +373,22 @@ def parse_profile(
     spec_data = _table(data, "spec", where)
     _check_keys(spec_data, SPEC_KEYS, f"{where} [spec]")
     tracking = _table(data, "tracking", where)
-    _check_keys(tracking, ("baseline_sessions",), f"{where} [tracking]")
+    _check_keys(
+        tracking,
+        ("baseline_sessions", "metrics", "rules", "signal_warning_fraction"),
+        f"{where} [tracking]",
+    )
     baseline = tracking.get("baseline_sessions", 20)
-    if isinstance(baseline, bool) or not isinstance(baseline, int) or baseline < 2:
-        raise MicrotubuleProfileError(f"{where} tracking.baseline_sessions must be an integer ≥ 2")
+    if isinstance(baseline, bool) or not isinstance(baseline, int) or baseline < 5:
+        raise MicrotubuleProfileError(f"{where} tracking.baseline_sessions must be an integer ≥ 5")
+    metrics, rules = _tracking_lists(tracking, where)
+    fading = _number(
+        tracking.get("signal_warning_fraction", 0.5), f"{where} tracking.signal_warning_fraction"
+    )
+    if not 0 < fading < 1:
+        raise MicrotubuleProfileError(
+            f"{where} tracking.signal_warning_fraction must be in (0, 1)"
+        )
     return MicrotubuleProfile(
         id=profile_id,
         instrument=instrument,
@@ -384,8 +402,39 @@ def parse_profile(
         nucleus_margin_um=margin,
         spec={k: _number(v, f"{where} spec.{k}") for k, v in spec_data.items()},
         baseline_sessions=baseline,
+        tracking_metrics=metrics,
+        tracking_rules=rules,
+        signal_warning_fraction=fading,
         sha256=sha256,
     )
+
+
+def _tracking_lists(
+    tracking: Mapping[str, Any], where: str
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    from psfwidget.tracking.westgard import parse_rules
+
+    from microtubulewidget.tracking.metrics import FIELD_METRICS, PAIR_METRICS
+
+    metrics: tuple[str, ...] = ()
+    if "metrics" in tracking:
+        values = tracking["metrics"]
+        if not isinstance(values, list) or not values:
+            raise MicrotubuleProfileError(f"{where} tracking.metrics must be a non-empty list")
+        unknown = sorted(set(map(str, values)) - set(FIELD_METRICS) - set(PAIR_METRICS))
+        if unknown:
+            raise MicrotubuleProfileError(f"{where} tracking.metrics: unknown metric(s) {unknown}")
+        metrics = tuple(dict.fromkeys(map(str, values)))
+    rules: tuple[str, ...] = ()
+    if "rules" in tracking:
+        values = tracking["rules"]
+        if not isinstance(values, list):
+            raise MicrotubuleProfileError(f"{where} tracking.rules must be a list of rule names")
+        try:
+            rules = tuple(r.value for r in parse_rules(values))
+        except ValueError as exc:
+            raise MicrotubuleProfileError(f"{where} tracking.rules: {exc}") from None
+    return metrics, rules
 
 
 def load_microtubule_profile(path: str | Path) -> MicrotubuleProfile:

@@ -76,7 +76,7 @@ channel without an emission wavelength need not block the analysis.
 | T4.3 Spec limits [THE-04], profiles [THE-05] | **Done; figure in M4** | Width and ratio limits from the profile's `[spec]`, pass/fail per metric. The aligned, fitted, predicted, and bead-predicted lateral profiles go to `_profiles.csv`; the plot is part of the session report (M4). Improvement-factor limits come with pairs |
 | T5.1 Pairing [CMP-01], registration [CMP-02] | **Done (synthetic)** | `compare.pairing`: pair rules (modality, enhancement, processing, pinhole), time and stage tolerances, automatic pairing of a list of images (`find_pairs`, for AUT-03). `compare.register`: resampling to the SR grid, lateral then 3D cross-correlation to 1/20 voxel, padded so large shifts do not wrap. **Not done:** stage positions are not read from files (not in PSFWidget's metadata; needs the reference files) |
 | T5.2 Matching, statistics, bleaching [CMP-03 … CMP-05, CMP-07] | **Done (synthetic)** | `compare.matching`, `compare.statistics`, `compare.pair`; `mtwidget pair` with `--unpaired`. Improvement-factor spec limits. On SYN-PAIR: shift within 10 nm, paired factors within 2% of the truth (VV_PLAN asks for 3%), 30% signal loss found within 3% |
-| T5.3 Cross-instrument comparison [CMP-06] | Not started | Needs the results database (M4) |
+| T5.3 Cross-instrument comparison [CMP-06] | **Done (synthetic)** | `mtwidget compare`: per configuration and period, mean measured, predicted, and bead-predicted widths, and pair improvement factors; CSV. The comparison report comes with M4b |
 
 Not yet checked: the predictions against real widths (VAL-04, needs T0.3),
 the bead link against a real PSFWidget database of the facility, and
@@ -85,13 +85,23 @@ noise differ more than in SYN-PAIR. The bleaching check includes detector
 gain differences between modalities (METHOD §4.1); how large they are in a
 real pair is seen on the reference set.
 
-## 6. Test summary
+## 6. M4 (database, tracking, reports, automation)
 
-215 tests, 98% coverage (branch) of the package; the full suite takes about
-3 minutes. Requirement-tagged tests now also cover THE-01 … THE-05 and
-CMP-01 … CMP-05, CMP-07.
+| Task | Status | Notes |
+|---|---|---|
+| T6.1 Results database [TRK-01, TRK-02, NFR-08, NFR-12] | **Done** | `tracking.schema`, `tracking.store`: append-only tables (triggers), audit log, configuration key with enhancement and processing, duplicate check by file hash; network shares refused |
+| T6.2 Control charts, events, exclusions [TRK-03 … TRK-05] | **Done** | PSFWidget's `control_series`, Westgard rules, and charts on converted points; automatic slide events; signal-level warning; `mtwidget track` |
+| T6.3 Export, backup, merge [TRK-06], audit [QA-06] | **Done** | Long CSV export; verified backup with SHA-256; idempotent import by UUID; audit log print and CSV |
+| T6.4 Reports [REP-01 … REP-07] | Not started | M4b |
+| T6.5 Automation [AUT-02, AUT-03], GLP [QA-02 … QA-05] | Not started | M4c |
 
-## 7. Outstanding and waiting on whom
+## 7. Test summary
+
+227 tests, 97% coverage (branch) of the package; the full suite takes about
+4 minutes. Requirement-tagged tests now also cover THE-01 … THE-05,
+CMP-01 … CMP-07, and TRK-01 … TRK-06.
+
+## 8. Outstanding and waiting on whom
 
 | Item | Waiting on |
 |---|---|
@@ -101,9 +111,9 @@ CMP-01 … CMP-05, CMP-07.
 | Upstream PSFWidget requests (read-only database, now worked around with a snapshot; series dialog) | PSFWidget maintainers |
 | Where CZI/ND2 files store SR processing parameters (T1.2), and whether raw and processed files match voxel for voxel (T1.3) | Reference files (T0.3) |
 
-## 8. Next
+## 9. Next
 
-M3 is done apart from CMP-06, which needs the results database. Next is M4
-(results database, tracking, reports, automation), as PLAN §6 orders it.
-When the reference files arrive: M1 golden fixtures per format, vendor
-processing metadata, raw-link checks, and the first look at real data.
+M4a (results database and tracking) is done. Next are M4b (session, pair,
+trend, and comparison reports; XLSX) and M4c (automation and GLP), then M5
+(napari GUI). When the reference files arrive: M1 golden fixtures per format,
+vendor processing metadata, raw-link checks, and the first look at real data.
