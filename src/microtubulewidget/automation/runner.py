@@ -383,7 +383,9 @@ def _items(
             stat = path.stat()
         except OSError:
             continue  # removed while scanning
-        if now.timestamp() - stat.st_mtime < watch.settle_seconds:
+        # With settle_seconds = 0 nothing waits, even a file stamped a little ahead of
+        # the clock (Windows clocks before Python 3.13 tick in 15 ms steps).
+        if watch.settle_seconds > 0 and now.timestamp() - stat.st_mtime < watch.settle_seconds:
             summary.skipped.append({"file": str(path), "reason": "still being written"})
             continue
         key = file_key(path, stat)
