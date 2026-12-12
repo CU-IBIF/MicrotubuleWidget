@@ -242,7 +242,15 @@ class ResultsStore:
                 f"{self.path} is on a network share; keep the results database on the local "
                 "disk and back it up to the network (NFR-12)"
             )
-        self._db = sqlite3.connect(self.path)
+        if create:
+            try:
+                self.path.parent.mkdir(parents=True, exist_ok=True)
+            except OSError as exc:
+                raise TrackingError(f"cannot create the folder of {self.path}: {exc}") from None
+        try:
+            self._db = sqlite3.connect(self.path)
+        except sqlite3.OperationalError as exc:
+            raise TrackingError(f"cannot open {self.path}: {exc}") from None
         self._db.execute("PRAGMA foreign_keys = ON")
         try:
             schema.check(self._db)

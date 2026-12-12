@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### M4c (automation and GLP)
+
+- `mtwidget run`, `watch`, and `check-config` with a TOML automation
+  configuration: watch folders with pairing (a lone pair member waits
+  `pair_wait`, then is analysed alone as an orphan), metadata overrides per
+  folder and per file pattern, trend reports, verified backups with
+  retention, `STATUS.json` and `ALERT.txt`, a lock against overlapping runs,
+  and a log and summary of every run (AUT-02, AUT-03).
+- `mtwidget approve` and `verify`: signed reports with revisions, in the
+  database and in `<report>.signature.json` (QA-02).
+- `mtwidget selftest`: IQ/OQ checks and record (QA-05).
+- Fixed: the results database's folder is created when it does not exist.
+
 ### M4b (reports and workbooks)
 
 - `analyze --report html,pdf` and `pair --report`: field and pair reports

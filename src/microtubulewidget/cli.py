@@ -132,6 +132,7 @@ def _add_analysis_options(command: argparse.ArgumentParser) -> None:
         "--db", help="results database (SQLite) to record the results in (TRK-01)"
     )
     command.add_argument("--slide", help="slide id, instead of the profile's (TRK-04)")
+    command.add_argument("--config-sha256", help=argparse.SUPPRESS)  # set by mtwidget run
     command.add_argument("--user", help="name recorded with the results (default: login name)")
     command.add_argument(
         "--record-again",
@@ -283,11 +284,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="signal drop between the images that warns of bleaching (default: %(default)g)",
     )
     pair.set_defaults(run=_run_pair)
+    from microtubulewidget.automation.commands import add_parsers as add_automation_parsers
     from microtubulewidget.glp import add_parsers as add_glp_parsers
     from microtubulewidget.tracking.commands import add_parsers
 
     add_parsers(commands)
     add_glp_parsers(commands)
+    add_automation_parsers(commands)
     return parser
 
 
@@ -619,6 +622,10 @@ class Analysed:
     inputs: dict[str, Any]
     stem: str
     volume: NDArray[Any]
+    args: argparse.Namespace | None = None
+    theory: Any = None
+    theory_notes: tuple[str, ...] = ()
+    """Notes of the prediction before the bead link, to evaluate a reviewed result again."""
 
 
 def analyse(args: argparse.Namespace) -> Analysed | int:
@@ -700,8 +707,20 @@ def analyse(args: argparse.Namespace) -> Analysed | int:
         "metadata": metadata_summary(stack.metadata),
     }
     stem = f"{Path(args.path).stem}_s{args.series}_c{channel}"
+    notes = tuple(theory_notes)
     expectations = _expectations(args, opened, result, theory, tube, theory_notes)
-    return Analysed(opened, result, expectations, inputs, stem, volume)
+    return Analysed(opened, result, expectations, inputs, stem, volume, args, theory, notes)
+
+
+def reevaluate(done: Analysed, result: FieldResult) -> Analysed:
+    """Return an analysed field with a changed (reviewed) result and its expectations (SEG-12)."""
+    if done.args is None:
+        raise ValueError("this field was not analysed by analyse()")
+    tube = done.opened.profile.sample.tube if done.opened.profile else TubeModel()
+    expectations = _expectations(
+        done.args, done.opened, result, done.theory, tube, list(done.theory_notes)
+    )
+    return replace(done, result=result, expectations=expectations)
 
 
 def _write_field(args: argparse.Namespace, done: Analysed) -> None:
@@ -722,7 +741,9 @@ def _record_field(args: argparse.Namespace, store: Any, done: Analysed) -> int |
     """Record a field in the database unless it is there already; return its session id."""
     from microtubulewidget.tracking.record import field_record
 
-    record = field_record(done, args.path, slide_id=args.slide)
+    record = field_record(
+        done, args.path, slide_id=args.slide, config_sha256=getattr(args, "config_sha256", None)
+    )
     if record.file_sha256 and not args.record_again:
         found = store.find_recorded(
             record.file_sha256, record.series, record.timepoint, record.tile, record.channel_index
@@ -845,16 +866,21 @@ def _side_args(args: argparse.Namespace, side: str) -> argparse.Namespace:
 
 def pair_member(done: Analysed, name: str) -> PairMember:
     """Return what pairing needs to know of an analysed image (CMP-01)."""
-    metadata = done.opened.stack.metadata
+    return member_of(done.opened, name)
+
+
+def member_of(opened: OpenedField, name: str) -> PairMember:
+    """Return what pairing needs to know of an opened image (CMP-01, AUT-03)."""
+    metadata = opened.stack.metadata
     modality = None if metadata.modality is None else metadata.modality.value
-    channel = metadata.channels[done.opened.roles.tubulin.index]
+    channel = metadata.channels[opened.roles.tubulin.index]
     pinhole = channel.pinhole_airy
     acquired = metadata.acquired_utc
     return PairMember(
         name=name,
         modality=None if modality is None else str(getattr(modality, "value", modality)),
-        enhancement=done.opened.processing.enhancement,
-        processing=done.opened.processing.id,
+        enhancement=opened.processing.enhancement,
+        processing=opened.processing.id,
         pinhole_airy=None if pinhole is None else float(pinhole.value),
         acquired_utc=None if acquired is None else acquired.value,
     )
@@ -910,18 +936,34 @@ def format_pair_text(pair: PairResult) -> str:
     return "\n".join(lines)
 
 
-def _run_pair(args: argparse.Namespace) -> int:
-    _check_inputs(args)
+@dataclass
+class PairRun:
+    """Both sides of a pair, analysed, and their comparison."""
+
+    reference: Analysed
+    enhanced: Analysed
+    side_args: dict[str, argparse.Namespace]
+    pair: PairResult
+
+
+def compare_pair(
+    args: argparse.Namespace,
+    sides: dict[str, Analysed] | None = None,
+) -> PairRun | int:
+    """Analyse both images of a pair (unless given) and compare them (CMP-01 … CMP-05).
+
+    Returns an exit code if an image is not ready for analysis.
+    """
     if args.match_tolerance <= 0 or not 0 < args.match_coverage <= 1:
         raise ValueError("--match-tolerance must be positive and --match-coverage in (0, 1]")
-    sides: dict[str, Analysed] = {}
-    side_args: dict[str, argparse.Namespace] = {}
-    for side in ("reference", "enhanced"):
-        side_args[side] = _side_args(args, side)
-        done = analyse(side_args[side])
-        if isinstance(done, int):
-            return done
-        sides[side] = done
+    side_args = {side: _side_args(args, side) for side in ("reference", "enhanced")}
+    if sides is None:
+        sides = {}
+        for side in ("reference", "enhanced"):
+            done = analyse(side_args[side])
+            if isinstance(done, int):
+                return done
+            sides[side] = done
     ref, enh = sides["reference"], sides["enhanced"]
     names = {side: f"{Path(a.path).name} series {a.series}" for side, a in side_args.items()}
     ref_member = pair_member(ref, names["reference"])
@@ -951,6 +993,18 @@ def _run_pair(args: argparse.Namespace) -> int:
         max_signal_drop=args.max_signal_drop,
         notes=notes,
     )
+    return PairRun(ref, enh, side_args, pair)
+
+
+def _run_pair(args: argparse.Namespace) -> int:
+    _check_inputs(args)
+    if args.match_tolerance <= 0 or not 0 < args.match_coverage <= 1:
+        raise ValueError("--match-tolerance must be positive and --match-coverage in (0, 1]")
+    run = compare_pair(args)
+    if isinstance(run, int):
+        return run
+    ref, enh, side_args, pair = run.reference, run.enhanced, run.side_args, run.pair
+    sides = {"reference": ref, "enhanced": enh}
     if args.db:
         from microtubulewidget.tracking.record import configuration_of
 

@@ -9,7 +9,7 @@ PSFWidget defines as the modules listed in its `tools/build_api_docs.py`
 name without a leading underscore. `tests/test_compat.py` checks that every
 module and name listed under *Used now* is still there.
 
-## Used now (M1–M4a)
+## Used now (M1–M4)
 
 | Module | Names | Used for |
 |---|---|---|
@@ -27,6 +27,8 @@ module and name listed under *Used now* is still there.
 | `psfwidget.report.render_html`, `.publish`, `.paths` | `render_html`, `write_report`, `REPORT_FORMATS`, `check_template`, `token_values`, `render`, `unique`, `TemplateError` | HTML and PDF rendering, file-name templates, no overwriting (REP-04, REP-05) |
 | `psfwidget.tracking.chart` | `metric_label`, `SURFACE`, `INK`, `INK_MUTED`, `GRID`, `SERIES`, `WARNING`, `CRITICAL` | Chart captions; the colours of the report figures |
 | `psfwidget.automation.backup` | `is_network_path` | The results database refuses a network share (NFR-12) |
+| `psfwidget.automation.backup` | `lower_priority` | Scheduled runs at a lower process priority (AUT-02) |
+| `psfwidget.automation.schedule` | `parse_schedule`, `Schedule`, `ScheduleError` | Schedules of the automation configuration, in PSFWidget's words (AUT-02) |
 | `psfwidget.analysis` | `saturation_level`, `inferred_saturation` | Detector saturation level of the stack and of a linked raw image (SEG-07, IMP-07), read the same way as for beads |
 | `psfwidget.io` | `read_stack`, `list_series`, `parse_assignments`, `ImageStack.with_metadata`, `AcquisitionMetadata`, `ChannelMetadata`, `Sourced`, `Modality`, `InvalidMetadataError`, `UnsupportedFileError` | Reading files and series (IMP-01, IMP-02), `--set` overrides, metadata with sources (IMP-04, IMP-06), role emission and mountant RI from the microtubule profile, exit codes |
 | `psfwidget.profiles` | `load_profile`, `InstrumentProfile`, `ChannelPreset.matches`, `ProfileError` | The instrument profile a microtubule profile refers to (IMP-09); channel roles by preset (IMP-03) |
@@ -51,7 +53,7 @@ the user's database untouched, so `beadlink.snapshot` opens it with SQLite
 | M2 synthetic | `psfwidget.synthetic` | — | Yes, but its camera is coupled to bead rendering; MicrotubuleWidget keeps an equivalent `CameraSpec` |
 | M4 tracking | `psfwidget.tracking.merge` | Not used: its merge is tied to PSFWidget's schema, so `ResultsStore.merge` is MicrotubuleWidget's own (by UUID, idempotent) | Yes |
 | M4 reports | `psfwidget.report.document`, `.publish`, `.paths`, `.status` | Report model, HTML/PDF rendering, path templates, status | Yes |
-| M4 automation | `psfwidget.automation.config`, `.schedule`, `.runner`, `.backup`, `.glp` | Schedules, runs, backups, GLP helpers | Yes; whether the runner can drive another package's analysis is checked when M4 starts |
+| M4 automation | `psfwidget.automation.runner`, `.config`, `.glp` | Not used: PSFWidget's runner calls its own bead analysis, and its configuration has no pairing, so MicrotubuleWidget has its own runner and configuration on PSFWidget's schedules (above) | Yes |
 
 ## Upstream requests (to raise on PSFWidget)
 

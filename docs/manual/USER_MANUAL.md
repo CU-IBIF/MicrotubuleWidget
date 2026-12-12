@@ -284,11 +284,10 @@ mtwidget approve results/2027/.../report.pdf --meaning reviewed --db mt.sqlite
 mtwidget selftest --out iqoq/
 ```
 
-Available now (M1–M4b): `info`, `analyze`, `pair` (with `--report` and
+Available now (M1–M4): `info`, `analyze`, `pair` (with `--report` and
 `--xlsx`), `track` (list, status, chart, event, exclude, include, export,
-backup, import, audit), `compare`, and `report` (trend, comparison, audit).
-`run`, `watch`, `check-config`, `approve`, `verify`, and `selftest` are
-planned.
+backup, import, audit), `compare`, `report` (trend, comparison, audit),
+`run`, `watch`, `check-config`, `approve`, `verify`, and `selftest`.
 
 Options of `info` and `analyze`:
 
@@ -575,35 +574,108 @@ overwritten: `_2`, `_3`, … is added [REP-05, QA-04].
 
 As PSFWidget's `run` and `watch`, with one addition: in a watch folder, the
 confocal and SR images of a pair are analysed together once both have
-arrived; a lone image is analysed alone after `pair_wait` (default 2 hours)
-[AUT-02, AUT-03].
+arrived; a lone image waits `pair_wait` for its partner, then is analysed
+alone and listed as an *orphan* in the run summary [AUT-02, AUT-03]. Images
+that fit no pair rule are analysed at once.
 
 ```toml
-# mt-qc.toml
+# mt-qc.toml  (relative paths are relative to this file)
+[database]
+path = "C:/QC/mt.sqlite"            # local disk (NFR-12)
+psf_database = "C:/QC/qc.sqlite"    # PSFWidget results, read-only
+
+[output]
+root = "//server/qc/mt-reports"
+folder_template = "{instrument}/{yyyy}"
+report_template = "{date}_{file_stem}_s{series}"
+reports = ["html", "pdf"]
+xlsx = true
+page_size = "letter"                # or "a4"
+
+[branding]
+facility = "Light Microscopy Core"
+logo = "logo.png"
+
 [[watch]]
 folder = "D:/QC/LSM980-MT"
 profile = "profiles/lsm980-mt.toml"
 patterns = ["*.czi"]
+recursive = true
+series = "all"                      # or [0, 2]
+settle_seconds = 120                # unchanged this long before use
 pair_wait = "2 hours"
-
-[database]
-path = "C:/QC/mt.sqlite"
-psf_database = "C:/QC/qc.sqlite"   # PSFWidget results, read-only
+set = ["immersion_ri=1.518"]        # metadata overrides for every file (as --set)
+set_by_pattern = { "*_sr*" = ["resolution_enhancement=Airyscan"] }
 
 [schedule]
 ingest = "every 30 minutes"
-trend = "weekly monday 07:30"
-backup = "daily 22:00"
+trend_report = "weekly monday 07:30"
+trend_days = 90
+low_priority = true
+
+[alerts]
+status_file = "STATUS.json"         # in the output root
+alert_file = "ALERT.txt"
+
+[backup]
+folder = "//server/qc/backups/mt"
+schedule = "daily 22:00"
+keep = 30
 ```
+
+```bash
+mtwidget check-config mt-qc.toml          # validate; lists folders, rules, schedules
+mtwidget run --config mt-qc.toml          # run the due jobs once (Task Scheduler, cron)
+mtwidget run --config mt-qc.toml --job backup --fail-on-alert
+mtwidget watch --config mt-qc.toml        # or keep running, checking every minute
+```
+
+Schedules are PSFWidget's (`every 30 minutes`, `daily 22:00`,
+`weekly monday 07:30`, `monthly 1 06:00`, `off`, or `cron …`). Each file or
+pair is processed by the same code as `mtwidget analyze` and `mtwidget pair`,
+with the configuration's database, reports, and branding, and is recorded as
+`mtwidget-scheduler (<account>)` with the SHA-256 of the configuration file
+[QA-01, QA-03]. Overrides in `set` and `set_by_pattern` are recorded as
+entered by the user, as with `--set`; for pairs they apply to each side by
+its file name.
+
+Every file is processed on its own: an unreadable file is listed as an error
+and the others continue. A changed file (new size or time) counts as new.
+Under `<root>/_mtwidget/` are the run state, the lock against overlapping
+runs (a lock older than 6 hours is removed), `mtwidget.log`, and a JSON
+summary of every run. `STATUS.json` gives the latest status of every
+configuration and pair configuration; `ALERT.txt` exists while a latest
+result fails or a run had errors, and is removed when all is well. The
+backup job copies the database with SQLite's backup, verifies the copy,
+writes its SHA-256 next to it, and keeps the newest `keep` copies; the trend
+job writes one trend report per instrument over the last `trend_days`.
 
 ## 12. Records, review, and approval (GLP)
 
 Same as PSFWidget [QA-01 … QA-07]: every record carries user, host, and UTC
-time; the database is append-only with an audit trail; reports are signed
-with `mtwidget approve` (or *Approve…* in the GUI), with the signature in
-`<report>.signature.json` and the database; `mtwidget verify` checks a
-report; `mtwidget selftest` writes an IQ/OQ record; `mtwidget report audit`
-writes the audit review report.
+time; the database is append-only (updates and deletions are refused by the
+database itself) with an audit trail.
+
+```bash
+# Sign a report: approve (default) or --reject, with the meaning of the signature
+mtwidget approve results/2027/2027-01-15_cells_s0.pdf --db mt.sqlite --session 12 \
+    --meaning "reviewed and approved" --comment "OK" --user "J. Smith"
+# Check that a report is unchanged since it was signed
+mtwidget verify results/2027/2027-01-15_cells_s0.pdf --db mt.sqlite
+# Installation and operational qualification record
+mtwidget selftest --out iqoq/
+```
+
+`approve` records the signature (who, when, meaning, SHA-256 of the report,
+session or pair) in the database and in `<report>.signature.json`; a second
+review is the next revision (`<report>.signature_2.json`) and never replaces
+the first. `verify` exits 0 if an approval matches the report as it is now,
+7 if not (unsigned, rejected, or changed). `selftest` checks the PSFWidget
+version, the theory, width accuracy and reproducibility on synthetic fields,
+the selection of bundles, tilted, and saturated segments, pairing, and the
+records from TIFF to signed report; it writes a JSON IQ/OQ record with the
+environment and a sign-off block, and exits 1 if any check fails.
+`mtwidget report audit` writes the audit review report.
 
 ## 13. Python API
 

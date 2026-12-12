@@ -85,7 +85,8 @@ USED_NOW = {
         "WARNING",
         "CRITICAL",
     ],
-    "psfwidget.automation.backup": ["is_network_path"],
+    "psfwidget.automation.backup": ["is_network_path", "lower_priority"],
+    "psfwidget.automation.schedule": ["parse_schedule", "Schedule", "ScheduleError"],
     "psfwidget.report.document": [
         "Report",
         "Heading",

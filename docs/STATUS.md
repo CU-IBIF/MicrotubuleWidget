@@ -93,13 +93,13 @@ real pair is seen on the reference set.
 | T6.2 Control charts, events, exclusions [TRK-03 … TRK-05] | **Done** | PSFWidget's `control_series`, Westgard rules, and charts on converted points; automatic slide events; signal-level warning; `mtwidget track` |
 | T6.3 Export, backup, merge [TRK-06], audit [QA-06] | **Done** | Long CSV export; verified backup with SHA-256; idempotent import by UUID; audit log print and CSV |
 | T6.4 Reports [REP-01 … REP-07] | **Done** | `report` package on PSFWidget's report blocks and renderers: field, pair, trend, comparison, and audit reports in HTML and PDF; XLSX workbooks; file-name templates; no overwriting; branding. PSFWidget's renderers sign the footer "by PSFWidget"; MicrotubuleWidget's name and version are prefixed (upstream request 3). Not yet reviewed by the facility (VAL-09) |
-| T6.5 Automation [AUT-02, AUT-03], GLP [QA-02 … QA-05] | Not started | M4c |
+| T6.5 Automation [AUT-02, AUT-03], GLP [QA-02 … QA-05] | **Done** | `automation` package: TOML configuration, watch folders with pairing and orphans, per-pattern metadata overrides, trend and backup jobs on PSFWidget's schedules, status and alert files, lock, run log; `glp`: approve (revisions) and verify, `selftest` (IQ/OQ record). Each file is processed by the same code as `analyze` and `pair` |
 
 ## 7. Test summary
 
-233 tests, 96% coverage (branch) of the package; the full suite takes about
-5 minutes. Requirement-tagged tests now also cover THE-01 … THE-05,
-CMP-01 … CMP-07, TRK-01 … TRK-06, and REP-01 … REP-07.
+241 tests; the full suite takes about 5 minutes. Requirement-tagged tests
+now also cover THE-01 … THE-05, CMP-01 … CMP-07, TRK-01 … TRK-06,
+REP-01 … REP-07, AUT-01 … AUT-03, QA-01, QA-02, and QA-05.
 
 ## 8. Outstanding and waiting on whom
 
