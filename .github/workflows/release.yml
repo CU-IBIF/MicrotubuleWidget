@@ -1,0 +1,89 @@
+name: Release
+
+# Runs when a version tag (v1.0.0, …) is pushed. Builds and checks the
+# packages, installs the wheel and runs the self-test on all three platforms,
+# and attaches the packages, the validated dependency pins, and the self-test
+# records to a GitHub release. See docs/RELEASE_CHECKLIST.md for the steps
+# around it.
+#
+# Not published to PyPI yet: PyPI refuses packages with a direct (git URL)
+# dependency, and PSFWidget is pinned to a commit until it is released. Once
+# it is on PyPI (or the facility's index), replace the pin with a version
+# range and add a publishing job as PSFWidget's release workflow has.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0  # the version is derived from the tag (hatch-vcs)
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: python -m pip install build twine
+      - run: python -m build --outdir dist
+      - name: Check that the packages carry the tag's version
+        shell: bash
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          ls dist
+          test -f "dist/microtubulewidget-${VERSION}-py3-none-any.whl"
+          test -f "dist/microtubulewidget-${VERSION}.tar.gz"
+      - run: python -m twine check dist/*
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist
+
+  selftest:
+    needs: build
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v7  # for the validated pins
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - uses: actions/download-artifact@v7
+        with:
+          name: dist
+          path: dist
+      - name: Install the wheel with the validated pins and run the self-test (QA-05)
+        shell: bash
+        run: |
+          WHEEL=$(ls dist/*.whl)
+          python -m pip install -r requirements/validated-reports.txt "${WHEEL}[reports]"
+          mtwidget selftest --out qualification
+      - uses: actions/upload-artifact@v7
+        with:
+          name: selftest-${{ matrix.os }}
+          path: qualification
+
+  github-release:
+    needs: selftest
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          path: artifacts
+      - name: Create the GitHub release with the packages, pins, and self-test records
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh release create "${GITHUB_REF_NAME}" --verify-tag
+          --title "MicrotubuleWidget ${GITHUB_REF_NAME}"
+          --notes-file CHANGELOG.md
+          artifacts/dist/* requirements/validated-*.txt artifacts/selftest-*/*.json

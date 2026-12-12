@@ -33,6 +33,7 @@ import numpy as np
 
 from microtubulewidget.__about__ import __version__
 from microtubulewidget.analysis import FieldResult
+from microtubulewidget.compare.pair import PairResult
 from microtubulewidget.expectations import Expectations, profile_rows
 from microtubulewidget.measure.fit import ProfileFit
 from microtubulewidget.measure.stats import Summary
@@ -274,20 +275,25 @@ def centreline_rows(result: FieldResult) -> list[tuple[Any, ...]]:
     return rows
 
 
-def run_record(
-    result: FieldResult,
-    inputs: dict[str, Any] | None = None,
-    expectations: Expectations | None = None,
-) -> dict[str, Any]:
-    """Return the run record: versions, inputs, settings, checks, counts, and expectations."""
+def software_versions() -> dict[str, str | None]:
+    """Return the versions of MicrotubuleWidget and PSFWidget (QA-03)."""
     try:
         from importlib.metadata import version
 
         psfwidget_version: str | None = version("psfwidget")
     except Exception:  # pragma: no cover - psfwidget is a dependency
         psfwidget_version = None
+    return {"microtubulewidget": __version__, "psfwidget": psfwidget_version}
+
+
+def run_record(
+    result: FieldResult,
+    inputs: dict[str, Any] | None = None,
+    expectations: Expectations | None = None,
+) -> dict[str, Any]:
+    """Return the run record: versions, inputs, settings, checks, counts, and expectations."""
     return {
-        "software": {"microtubulewidget": __version__, "psfwidget": psfwidget_version},
+        "software": software_versions(),
         "inputs": inputs or {},
         "voxel_size_um": list(result.voxel_size_um),
         "expected_fwhm_um": {
@@ -304,6 +310,71 @@ def run_record(
         "warnings": list(result.warnings),
         "expectations": None if expectations is None else expectations.as_dict(),
     }
+
+
+PAIR_SEGMENT_COLUMNS = (
+    "reference_segment",
+    "enhanced_segment",
+    "coverage",
+    "common_length_um",
+    "reference_lateral_nm",
+    "enhanced_lateral_nm",
+    "ratio_lateral",
+    "reference_axial_nm",
+    "enhanced_axial_nm",
+    "ratio_axial",
+    "reference_stations",
+    "enhanced_stations",
+    "reference_peak",
+    "enhanced_peak",
+    "reference_integral",
+    "enhanced_integral",
+)
+"""Columns of ``<pair>_pair_segments.csv`` (CMP-03)."""
+
+
+def write_pair_outputs(
+    pair: PairResult,
+    directory: str | Path,
+    stem: str,
+    *,
+    inputs: dict[str, Any] | None = None,
+    overwrite: bool = False,
+) -> list[Path]:
+    """Write the matched segments and the pair record; return the paths written.
+
+    Raises
+    ------
+    FileExistsError
+        If an output exists and ``overwrite`` is false.
+    """
+    out = Path(directory)
+    out.mkdir(parents=True, exist_ok=True)
+    segments, record = out / f"{stem}_pair_segments.csv", out / f"{stem}_pair.json"
+    if not overwrite:
+        existing = [str(p) for p in (segments, record) if p.exists()]
+        if existing:
+            raise FileExistsError(f"output exists (use --overwrite): {', '.join(existing)}")
+    rows = [tuple(m.as_row()[c] for c in PAIR_SEGMENT_COLUMNS) for m in pair.matches]
+    _write(segments, PAIR_SEGMENT_COLUMNS, rows)
+    data = {"software": software_versions(), "inputs": inputs or {}, "pair": pair.as_dict()}
+    record.write_text(
+        json.dumps(_finite(data), indent=2, sort_keys=True, allow_nan=False, default=_json_default)
+        + "\n",
+        encoding="utf-8",
+    )
+    return [segments, record]
+
+
+def _finite(value: Any) -> Any:
+    """Replace NaN and infinities by ``None``, for strict JSON."""
+    if isinstance(value, dict):
+        return {k: _finite(v) for k, v in value.items()}
+    if isinstance(value, list | tuple):
+        return [_finite(v) for v in value]
+    if isinstance(value, float | np.floating) and not math.isfinite(float(value)):
+        return None
+    return value
 
 
 def write_outputs(
@@ -373,6 +444,7 @@ def _json_default(value: Any) -> Any:
 __all__ = [
     "CENTRELINE_STEP_UM",
     "FIELD_COLUMNS",
+    "PAIR_SEGMENT_COLUMNS",
     "PROFILE_COLUMNS",
     "SEGMENT_COLUMNS",
     "STATION_COLUMNS",
@@ -380,6 +452,8 @@ __all__ = [
     "field_rows",
     "run_record",
     "segment_rows",
+    "software_versions",
     "station_rows",
     "write_outputs",
+    "write_pair_outputs",
 ]

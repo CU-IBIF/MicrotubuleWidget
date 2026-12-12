@@ -67,14 +67,14 @@ requirements (PLAN §3.11).
 | Watch folder with pairing | Drop confocal and SR files in either order, with delays, an orphan, a duplicate, and a corrupt file | Each pair analysed once; orphan analysed alone after the timeout; corrupt file logged without stopping the run (NFR-07, AUT-03) |
 | Soak test | 7 days of the built-in scheduler on Windows and Linux | No missed runs; memory growth < 10% |
 | Alerts | Inject a field breaking a 1₃ₛ rule | `ALERT.txt` and FAIL in the report |
-| GUI | Manual GUI test script (to be written in M5, like PSFWidget's) plus pytest-qt tests in a headless viewer | All steps pass; UI responsive (UI-05) |
+| GUI | Manual [GUI test script](validation/GUI_TEST_SCRIPT.md) part A on Windows and macOS, plus pytest-qt tests in a headless viewer (CI `gui` job) | All steps pass; UI responsive (UI-05) |
 | Coexistence | Install PSFWidget and MicrotubuleWidget in one napari environment on each OS | Both plugins load; both self-tests pass (NFR-13) |
 | Performance | 2048 × 2048 × 40 two-channel field; pair | NFR-05 |
 
 ### 2.4 Level 4: Validation (with facility staff; M5–M6)
 
 Each study follows a protocol approved before it starts and recorded with
-the templates of PSFWidget (`docs/validation/templates/`).
+the templates of PSFWidget ([`docs/validation/templates/`](https://github.com/CU-IBIF/PSFWidget/tree/main/docs/validation/templates)); the drafts are in [validation/protocols/](validation/protocols/README.md).
 
 | ID | Activity | Method | Acceptance criteria |
 |---|---|---|---|

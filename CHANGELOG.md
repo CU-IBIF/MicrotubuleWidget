@@ -2,7 +2,113 @@
 
 ## Unreleased
 
-### M3 (predicted widths, bead link, spec limits)
+### M6 (documentation, release, validation)
+
+- `microtubulewidget.api`: `analyze_file` and `analyze_pair` analyse files in
+  one call (`NotReadyError` names missing values); the sessions,
+  `ResultsStore`, `review`, and the core types are re-exported (UI-07).
+- API reference with pdoc (`tools/build_api_docs.py`, `docs` extra), built in
+  CI and published to GitHub Pages from `main`.
+- Release workflow, validated dependency pins (`requirements/`), and a
+  release checklist; CI builds the packages and runs the self-test from the
+  pins.
+- Validation protocol drafts VAL-01 … VAL-09 and a GUI test script;
+  `tools/manual_comparison.py` (VAL-01) and `tools/repeatability.py`
+  (VAL-03).
+- The user manual describes the software as built; tests check its command
+  lines, options, and Python example against the program. Fixed in the
+  manual: `report trend` takes `--instrument`/`--objective`, not
+  `--config`; `info` has no `--strict`.
+
+### M5 (napari GUI)
+
+- **Microtubule analysis** widget (UI-01): file, series, profile, raw file,
+  and PSFWidget database; channel roles; metadata table with overrides in
+  bold orange and missing values in italic red; settings; drawn exclusion
+  regions (SEG-11); segments in 3D coloured by status; segment table and
+  detail figure; manual review with reason and reviewer (SEG-12); record,
+  reports, approval and signature check.
+- **Modality comparison** widget (UI-02): suggested pair rule, unpaired
+  option, registered overlay or side by side, matched segments, ratio plot,
+  record, report.
+- **Microtubule tracking** widget (UI-03): configurations and pairs with
+  their Westgard state, interactive Levey-Jennings charts, exclusions,
+  events, chart export.
+- **Microtubule profile editor** (UI-04): template, validation, no saving of
+  an invalid profile.
+- Long steps run in worker threads (UI-05); synthetic sample field under
+  *File → Open Sample* (UI-06); a dropped file opens in the analysis widget.
+- `review` module: include or exclude segments and recompute the field;
+  segments excluded by hand have the status `excluded_by_reviewer`.
+- Qt-free sessions (`napari.session`, `napari.tracking_session`) hold the
+  GUI's logic and run the same code as the command line.
+- `segment.masks.region_mask` and `cli.analyse(args, regions)`: polygons not
+  to measure, recorded with the inputs as `excluded_regions_yx_px`.
+- `gui-test` extra and a GUI job in CI (pytest-qt on a virtual display, own
+  coverage gate).
+- Fixed: with `settle_seconds = 0`, a watched file stamped a few
+  milliseconds ahead of the clock was skipped as "still being written"
+  (Windows, Python 3.12).
+
+### M4c (automation and GLP)
+
+- `mtwidget run`, `watch`, and `check-config` with a TOML automation
+  configuration: watch folders with pairing (a lone pair member waits
+  `pair_wait`, then is analysed alone as an orphan), metadata overrides per
+  folder and per file pattern, trend reports, verified backups with
+  retention, `STATUS.json` and `ALERT.txt`, a lock against overlapping runs,
+  and a log and summary of every run (AUT-02, AUT-03).
+- `mtwidget approve` and `verify`: signed reports with revisions, in the
+  database and in `<report>.signature.json` (QA-02).
+- `mtwidget selftest`: IQ/OQ checks and record (QA-05).
+- Fixed: the results database's folder is created when it does not exist.
+
+### M4b (reports and workbooks)
+
+- `analyze --report html,pdf` and `pair --report`: field and pair reports
+  with figures (overview by rejection reason, histograms, cross-sections,
+  profiles, field dependence; registered pair, ratio plot), status, and
+  provenance (REP-01, REP-02, REP-06). `--xlsx` writes a workbook (REP-04).
+- `mtwidget report trend|comparison|audit` (REP-03, CMP-06, QA-06).
+- File-name templates (`--report-template`) and no overwriting (REP-05);
+  page size and branding (`--facility`, `--logo`, `--footer`; REP-07).
+- Optional `reports` extra (matplotlib, reportlab, openpyxl).
+
+### M4a (results database and tracking)
+
+- Results database (`microtubulewidget.tracking`): MicrotubuleWidget's own
+  append-only SQLite file with sessions, field metrics, segments, pairs,
+  events, exclusions, approvals, and an audit log (TRK-01, TRK-02, QA-06).
+  Network shares are refused (NFR-12); a PSFWidget database is recognised
+  and refused.
+- `analyze` and `pair` take `--db`, `--slide`, `--user`, `--record-again`,
+  and `--fail-on-spec` (exit 3). A file already recorded is not recorded
+  twice.
+- A slide change of an instrument adds an event (TRK-04); a low signal
+  level warns of a fading slide (TRK-05).
+- `mtwidget track` (list, status, chart, event, exclude, include, export,
+  backup, import, audit) on PSFWidget's control engine (TRK-03, TRK-06);
+  `mtwidget compare` (CMP-06).
+- `[tracking]` gains `metrics`, `rules`, and `signal_warning_fraction`;
+  `baseline_sessions` must be at least 5, as in PSFWidget.
+- Optional `charts` extra (matplotlib).
+
+### M3b (modality comparison)
+
+- `mtwidget pair REFERENCE ENHANCED`: analyses both images, registers them,
+  matches segments, and reports improvement factors (CMP-01 … CMP-05,
+  CMP-07). Writes `_pair_segments.csv` and `_pair.json` beside each image's
+  outputs. `--unpaired` compares field summaries of different fields.
+- `compare` package: pair rules and automatic pairing by time and stage
+  position; 3D registration with scale and sub-voxel shift; segment matching
+  on the common part; median improvement factor with bootstrap CI and
+  Wilcoxon test; unpaired ratio; bleaching check on the signal per µm.
+- Spec limits `improvement_lateral_min` and `improvement_axial_min`.
+- `synthetic.make_pair` (SYN-PAIR).
+- SR images are analysed at the scale of their ISM width rather than the
+  confocal width.
+
+### M3a (predicted widths, bead link, spec limits)
 
 - Predicted widths (THE-01): PSFWidget's 3-D model PSF projected along the
   filament (LSF) and convolved with the tube; image-scanning modes from the

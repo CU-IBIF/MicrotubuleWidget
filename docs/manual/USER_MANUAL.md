@@ -1,12 +1,13 @@
 # MicrotubuleWidget User Manual
 
-**Status:** Draft v0.1 · **Date:** 2026-12-07
+**Status:** Draft v0.2, for the first release · **Date:** 2026-12-12
 
-> **This manual describes the planned v1.0.** It is written ahead of the
-> implementation, from the requirements in [PLAN.md](../PLAN.md), so that
-> users and the facility can review the workflow before it is built. Commands,
-> defaults, and screens may change; each will be checked against the
-> software before release (WP8). Requirement IDs are given in brackets.
+> This manual describes the software as built (milestones M1–M6), checked
+> against it: every command line and option it shows is tested against the
+> program (`tests/test_manual.py`), and the Python example of section 13 is
+> run by the tests. It has been tested on synthetic data only; the facility's
+> reference images (and the validation studies, VAL-01 … VAL-09) are still to
+> come. Requirement IDs are given in brackets.
 
 ## Contents
 
@@ -75,9 +76,26 @@ acquire (SOP) → open in napari or drop in a watch folder → choose tubulin ch
 MicrotubuleWidget needs Python 3.12 or newer and installs PSFWidget with it.
 
 ```bash
-python -m pip install "microtubulewidget[napari] @ git+https://github.com/CU-IBIF/MicrotubuleWidget.git"
+python -m pip install "microtubulewidget[napari,reports] @ git+https://github.com/CU-IBIF/MicrotubuleWidget.git"
 mtwidget selftest
 ```
+
+The `reports` extra (matplotlib, reportlab, openpyxl) is needed for report
+figures, PDF, and XLSX; `charts` alone (matplotlib) for control charts.
+
+**For QC records, install a release with its validated pins** (the versions
+the release was tested and qualified with), then run the self-test and sign
+its IQ/OQ record [QA-05]:
+
+```bash
+python -m pip install -r validated-napari.txt microtubulewidget-X.Y.Z-py3-none-any.whl
+mtwidget selftest --out qualification/
+```
+
+Both files are attached to each release on GitHub
+(`requirements/validated-reports.txt` is the set without napari, for
+unattended runs). The [release checklist](../RELEASE_CHECKLIST.md) lists the
+steps around an upgrade.
 
 If PSFWidget is already installed, the same environment is used; the
 self-test fails with a clear message if the installed PSFWidget version is
@@ -97,96 +115,120 @@ Follow the [acquisition SOP](ACQUISITION_SOP.md). In short:
 
 ## 4. The napari GUI
 
-Start `napari` and open *Plugins → MicrotubuleWidget*. There are four
-widgets: **Microtubule analysis**, **Modality comparison**, **Microtubule
-tracking**, and **Microtubule profile editor**. *File → Open Sample →
-MicrotubuleWidget* opens a synthetic field with known widths for practice
-[UI-06].
+Install with the `napari` extra (section 2), start `napari`, and open
+*Plugins → MicrotubuleWidget*. There are four widgets: **Microtubule
+analysis**, **Modality comparison**, **Microtubule tracking**, and
+**Microtubule profile editor**. *File → Open Sample → MicrotubuleWidget*
+opens a synthetic field (14 single microtubules and 2 bundles) for practice
+[UI-06]. Dropping a microscope file on napari opens it in the analysis widget
+[IMP-10].
+
+The widgets run the same code as the command line (`mtwidget analyze`,
+`compare`, `report`, `approve`), so a result is the same whichever way it was
+made. Long steps (opening, analysing, comparing, recording, reports) run in a
+worker thread: a progress bar is shown and napari stays responsive [UI-05].
+The widgets add, update, and remove only their own layers, and leave other
+layers alone [DEF-01].
 
 ### 4.1 Microtubule analysis [UI-01]
 
-**Load.** Drag a file onto napari or use *Browse*. A file with several
-series shows the series dialog (as in PSFWidget) [IMP-02]. Choose a
-**profile**; without one, every required value must come from the file or be
-typed in.
+The widget is a column of numbered boxes, used from top to bottom.
 
-**Channels.** The tubulin channel is chosen from the profile's role, else
-from the emission wavelength (500–540 nm) or the name [IMP-03]. Check it in
-the *Channels* box; optionally pick the DAPI channel for the nucleus mask.
+**1. File.** Type or *Browse…* for the image file and, optionally, a
+microtubule (or instrument) **profile**, the **raw file** of processed SR data
+(saturation is then judged on it, IMP-07), and a PSFWidget **results
+database** for the bead link (THE-05). *Open* reads the file; a file with
+several series shows the series dialog [IMP-02], and *Change…* picks another
+series. The channels appear as image layers at their physical voxel size, the
+tubulin channel green and the nucleus blue. An empty `exclusion regions`
+shapes layer is added on top.
 
-**Metadata and processing.** The table lists voxel size, NA, refractive
-indices, wavelengths, pinhole, modality, SR mode, and **processing** (e.g.
-"Airyscan 3D, strength 4.5" or "NSPARC + Richardson-Lucy 20 it."). Values you
-change are shown in **bold orange**; missing required values in *italic
-red*. The *Origin* column says whether a value came from the file, the
-profile, or you [IMP-05, IMP-06]. For processed SR data, set *Raw file* to
-the unprocessed acquisition so saturation is judged on it [IMP-07].
+**2. Metadata and channels.** *Tubulin* and *Nucleus* choose the channel
+roles; "by profile" uses the profile's roles, else the emission wavelength
+(500–540 nm for tubulin) or the channel name [IMP-03]. The table lists voxel
+size, NA, immersion and sample indices, wavelengths, pinhole, modality, SR
+mode, and processing. Edit a value to override it: overrides are shown in
+**bold orange**, missing required values in *italic red*, and the *Origin*
+column says whether a value came from the file, the profile, or you [IMP-05,
+IMP-06]. Clear a cell to remove the override. The line below the table lists
+what is still missing; *Analyse* is enabled once nothing is.
 
-**Settings.** The defaults come from the profile. The most used:
+**3. Analyse.** Optional settings are typed as `name=value` pairs (for example
+`min_snr=5 min_segments=8`), with the names of the profile's `[analysis]`
+table (section 5), as for `--setting`; an unknown name is refused. The
+profile gives the rest. To leave out an area, such as a cell edge or debris, draw rectangles or
+polygons on the `exclusion regions` layer first: a region applies to every
+plane, its stations are not measured, and it is recorded with the inputs of
+the result [SEG-11]. Click *Analyse*.
 
-| Setting | Default | Effect |
-|---|---|---|
-| Threshold | auto | Ridge response threshold for segmentation; lower finds more, fainter filaments |
-| Min. length | 1.0 µm | Shortest segment measured |
-| Isolation | 3 × expected width | Minimum distance to the next filament |
-| Max. tilt | 10° | Steeper segments are rejected |
-| Bundle factor | 1.6 | Segments brighter than this × the median are treated as bundles |
-| Exclude nucleus | on (if DAPI chosen) | Ignores filaments over the nucleus |
+**4. Results and review.** The summary gives the field status, the counts of
+segments by reason (section 7.2), the lateral and axial field widths (mean
+with 95% CI, median, IQR), the corrected width, the expected width, the spec
+checks, and any warnings. The `segments` layer draws every centreline in 3D:
+accepted green, rejected red, reviewed by hand orange; hover to see a
+segment's number, status, and width. The table lists the segments. Click a
+segment in the viewer or select rows in the table to see its detail figure:
+the aligned cross-section with its fit, and the widths along the segment.
+*3D view* switches napari to 3D.
 
-**Analyse.** Click *Analyse*. Progress is shown; napari stays responsive
-[UI-05]. Layers appear:
+To overrule the automatic selection, select segments, type a **reason** and
+your name, and press *Exclude selected* or *Include selected* [SEG-12]. Only a
+measured segment can be included. The summaries, status, expectations, and
+warnings are recomputed at once, and each decision is kept with the segment
+("excluded by WHO: reason (was STATUS)"). *Undo review* returns to the
+automatic result.
 
-- `segments: accepted` (green) and `segments: rejected` (red; hover to see the
-  reason), in 2D and 3D;
-- `junctions` (small yellow points);
-- `masks` (nucleus, user regions; hidden by default).
+**5. Record and report.** *Record in database* adds the (reviewed) field to
+the results database of section 9; the same unreviewed file is not recorded
+twice. *Write report* writes the field report (HTML, and PDF or XLSX if
+ticked) to the report folder, with the database's tracking history if a
+database is set (section 10).
 
-**Review.** Click a segment to see, in the *Segment* panel: its stations, an
-example lateral and axial cross-section with the fit, the aligned average
-profile, its width ± SE, SNR, and integrated intensity. Select segments and
-press *Exclude…* or *Include…* (reason and your name required); summaries and
-status are recomputed [SEG-12]. Draw a shape on the `user regions` layer to
-exclude an area [SEG-11].
-
-**Results.** The *Results* tab shows counts by rejection reason, lateral and
-axial field widths (mean, 95% CI, median, IQR), the width histograms,
-measured/predicted and measured/bead-predicted ratios, spec checks, and the
-status.
-
-**Record, report, approve.** *Record* writes the session to the database;
-*Report* writes HTML/PDF/CSV/XLSX to the configured folder; *Approve…*
-signs the report (section 12).
+**6. Review and approval.** Choose a written report, give the meaning of the
+signature and an optional comment, and press *Approve* or *Reject*; *Check
+signature* verifies an existing signature (section 12) [QA-02].
 
 ### 4.2 Modality comparison [UI-02]
 
-1. Load the confocal image and the SR image (or a file containing both as
-   series). If the folder holds candidate partners, the widget proposes the
-   pair by stage position and time [CMP-01]; confirm or change it.
-2. *Analyse pair*: both images are analysed (or existing analyses reused),
-   registered, and segments matched [CMP-02, CMP-03].
-3. View: side by side with linked cameras, or as an overlay (confocal
-   magenta, SR green); matched segments share a colour; the registration
-   shift and residual are shown.
-4. The *Ratios* plot shows each matched segment's confocal width against its
-   SR width, with the line of equal width and the median improvement factor.
-   Click a point to highlight the segment in both images.
-5. *Results*: improvement factor lateral and axial with 95% CI, number of
-   matched segments, paired test, bleaching check, predicted improvement.
-6. *Record* and *Report* write the pair results and the pair report.
+1. **Images of one field.** Give the reference (e.g. confocal) and enhanced
+   (e.g. Airyscan) files, a profile, and *Open both*. Both are shown, the
+   reference magenta and the enhanced image green.
+2. **Metadata.** Choose *Image* (reference or enhanced) to see and override
+   that image's metadata, as in section 4.1.
+3. **Compare.** The widget shows the profile's pair rule that fits the two
+   images (by modality, SR mode, and processing) and lets you choose another
+   [CMP-01]. Tick *unpaired* when the images are not of the same field: only
+   the field means are then compared [CMP-05]. *Compare* analyses both images,
+   registers them, and matches their segments [CMP-02, CMP-03].
+4. **Results.** The enhanced image is shifted by the registration, so the two
+   overlay; tick *side by side* to place it to the right instead. Matched
+   segments are drawn in the colour of their image (magenta or green) and
+   unmatched ones grey. The summary gives the lateral and axial improvement factors with 95%
+   CI, the number of matched segments, the paired test, the bleaching check,
+   and the predicted improvement; the ratio plot shows each matched segment's
+   reference width against its enhanced width, with the line of equal width.
+5. **Record and report.** *Record pair in database* stores both fields and the
+   pair; *Write report* writes the pair report.
 
 ### 4.3 Microtubule tracking [UI-03]
 
-As PSFWidget's tracking widget: configurations (and pairs) with their latest
-status; a Levey-Jennings chart per metric with hover details; exclusions and
-re-inclusions with a reason; events (service, slide change, processing
-change) with optional new limits; chart export.
+Give the results database (and optionally a profile, for its spec limits) and
+press *Load*. The list shows every configuration (instrument, objective,
+channel, modality, SR mode, processing) and every pair of configurations,
+with its number of results and its worst current Westgard state. Choose one
+and a **metric** to see its Levey-Jennings chart (as PSFWidget's). Hover over
+a point to see the result, click to select it, and *Exclude selected* or
+*Include selected* with a reason [TRK-03]. *Add event now* records a service,
+slide change, processing change, or other event, optionally starting new
+control limits [TRK-05]. *Save chart…* writes the chart as PNG, SVG, or PDF.
 
 ### 4.4 Microtubule profile editor [UI-04]
 
-Forms for the sample, channel roles, processing presets, settings, modality
-pairs, spec limits, and tracking; the referenced PSFWidget profile is shown
-read-only (edit it with PSFWidget's editor). Only a valid profile can be
-saved.
+The editor shows a profile as TOML text. *New* starts from a commented
+template, *Open…* reads a profile, *Check* validates it (including the
+instrument profile it refers to) and summarises it, and *Save* or *Save as…*
+write it, but only when it is valid; an invalid profile is never saved. The
+instrument profile is edited with PSFWidget's editor.
 
 ## 5. Microtubule profiles
 
@@ -275,14 +317,16 @@ mtwidget analyze ... --psf-db qc.sqlite
 # Tracking, reports, automation, records: as psfwidget
 mtwidget track status --db mt.sqlite
 mtwidget track chart --db mt.sqlite --metric lateral_width_mean --out charts/
-mtwidget report trend --db mt.sqlite --config lsm980/63x-oil-1.40/green/confocal --out reports/
+mtwidget report trend --db mt.sqlite --instrument lsm980 --objective 63x-oil-1.40 --out reports/
 mtwidget run --config mt-qc.toml
 mtwidget approve results/2027/.../report.pdf --meaning reviewed --db mt.sqlite
 mtwidget selftest --out iqoq/
 ```
 
-Available now (M1–M3): `info` and `analyze`. The other commands above are
-planned.
+Commands: `info`, `analyze`, `pair` (with `--report` and
+`--xlsx`), `track` (list, status, chart, event, exclude, include, export,
+backup, import, audit), `compare`, `report` (trend, comparison, audit),
+`run`, `watch`, `check-config`, `approve`, `verify`, and `selftest`.
 
 Options of `info` and `analyze`:
 
@@ -295,6 +339,19 @@ Options of `info` and `analyze`:
 | `--tubulin N` (`--channel N`), `--nucleus N`, `--actin N` | Channel of a role, instead of the profile's roles, the emission, or the channel name [IMP-03] |
 | `--processing ID` | Processing of the image: a profile processing id, `raw`, or a description [IMP-05] |
 | `--no-hash` | Skip the SHA-256 of the files |
+
+`analyze` and `pair` also take:
+
+| Option | Meaning |
+|---|---|
+| `--db FILE` | Record the results in this results database (§9), created if new [TRK-01] |
+| `--slide ID` | Slide id, instead of the profile's `[sample] slide_id` [TRK-04] |
+| `--user NAME` | Name recorded with the results and in the audit log (default: the login name) |
+| `--record-again` | Record a file again that is already in the database (same SHA-256, series, time point, tile, and channel); without it the earlier session is kept |
+| `--fail-on-spec` | Exit with 3 if a spec limit failed |
+
+Recording needs the instrument id (from the profile, or
+`--set instrument_id=...`); without it nothing is written.
 
 `analyze` also takes `--raw FILE` (and `--raw-series N`): the raw acquisition
 of a processed image, on which saturation is then judged [IMP-07]. The raw
@@ -330,6 +387,22 @@ and `spec_status` for each metric), `_centrelines.csv`, `_profiles.csv`
 (the measured average lateral profile, its fit, the predicted and the
 bead-predicted profiles, for plotting [THE-05]), and `_run.json`, whose
 `expectations` key holds the prediction, the bead session, and the checks.
+
+**Pairs.** `mtwidget pair REFERENCE ENHANCED` analyses both images as
+`analyze` does (each writes its own outputs) and compares them (§8). Both
+images may be series of one file (`--reference-series`, `--enhanced-series`).
+`--set` applies to both images, `--reference-set` and `--enhanced-set` to one
+(e.g. `--enhanced-set resolution_enhancement=Airyscan`), and
+`--reference-processing` / `--enhanced-processing` give each one's
+processing. The pair rule is the profile's `[[pair]]` that both images fit,
+or `--rule ID` (a side that does not fit is noted). Further options:
+`--unpaired` (different fields), `--match-tolerance NM` (default 150),
+`--match-coverage FRACTION` (default 0.7), `--max-signal-drop FRACTION`
+(default 0.2). It writes `<reference stem>__<enhanced stem>_pair_segments.csv`
+(one row per matched segment: widths and ratios on the common part, signal
+per µm) and `_pair.json` (registration, improvement factors, unpaired ratios,
+bleaching check, predicted improvement, spec checks, notes, inputs of both
+images).
 
 **How the tubulin channel is found.** The channel chosen with `--tubulin`;
 else the profile's `tubulin` role, matched by PSFWidget channel preset,
@@ -415,97 +488,286 @@ no spec limits and no control limits yet.
 
 ## 8. Comparing modalities and instruments
 
-- **Paired** (preferred): improvement factor from matched segments of the
-  same field; removes cell-to-cell differences [CMP-03, CMP-04].
-- **Unpaired**: ratio of field means from different fields, labelled
-  *unpaired*, with a wider CI [CMP-05].
-- **Bleaching check**: a drop in signal of more than 20% between the two
-  images of a pair gives a warning [CMP-07].
+- **Pairing** [CMP-01]: the profile's `[[pair]]` rules say what the reference
+  and the enhanced image are (modality, enhancement, processing id, pinhole
+  within 0.05 AU). Images more than `max_time_min` apart, or (when the stage
+  position is known) more than `max_stage_distance_um`, are noted. Stage
+  positions are not yet read from files.
+- **Registration** [CMP-02]: the reference is resampled to the enhanced
+  image's voxel size; the shift is found laterally on the maximum
+  projections, then in 3D on the overlap, to 1/20 voxel. The shift, the
+  correlation after registration, and the overlap are reported; under 50%
+  overlap gives a warning.
+- **Paired** (preferred) [CMP-03, CMP-04]: accepted segments match when
+  their stations lie within 150 nm of the other's centreline over at least
+  70% of the shorter one. Each matched segment's widths are medians over the
+  common part, and its ratio is reference / enhanced. The improvement factor
+  is the median ratio with a 95% bootstrap CI (2000 draws), the number of
+  matched segments, a Wilcoxon signed-rank test of the log widths, the ratio
+  of field means, and the predicted improvement (ratio of the predicted
+  widths, §7.5). Fewer than 5 matched segments leave the pair NOT EVALUATED.
+- **Unpaired** [CMP-05]: `--unpaired` compares the length-weighted mean
+  widths of different fields, labelled *unpaired*, with a CI from two
+  independent bootstraps and a Mann-Whitney test; the CI is wider.
+- **Bleaching check** [CMP-07]: the signal per µm of filament (the
+  cross-section's Gaussian volume over the voxel volume, which does not
+  depend on resolution or sampling) of the second image over the first, on
+  matched segments. A drop of more than 20% gives a warning. Detector gain
+  and processing also enter this ratio, so watch it across sessions with the
+  SOP's alternating order; with unknown acquisition times there is no check.
+- **Spec limits**: `improvement_lateral_min` and `improvement_axial_min` in
+  the profile's `[spec]` are checked on the improvement factor (on the
+  unpaired ratio for unpaired images) [THE-04].
 - **Cross-instrument comparison**: `mtwidget compare` or the comparison
   report puts all configurations measured on the slide in a period side by
   side with predicted and bead-predicted widths [CMP-06].
 
 ## 9. Tracking over time
 
-Identical to PSFWidget (baselines from the first 20 valid sessions; Westgard
-rules 1₂ₛ, 1₃ₛ, 2₂ₛ, R₄ₛ, 4₁ₛ, 10ₓ; events and re-baselining; exclusions
-with reasons) [TRK-03]. Two additions:
+Results go to MicrotubuleWidget's own results database, one SQLite file kept
+on the local disk (a network share is refused; back it up there instead)
+[TRK-01, NFR-12]. As in PSFWidget, nothing in it is ever changed or deleted:
+corrections are new rows (an exclusion, an inclusion, an event), and every
+change is in the audit log. A PSFWidget bead database cannot be used as the
+results database; it is read with `--psf-db`.
+
+Results are tracked per configuration: instrument, objective, channel,
+modality, resolution enhancement, and processing [TRK-02]; pairs per pair of
+configurations. The control engine is PSFWidget's (baselines from the first
+20 valid sessions; Westgard rules 1₂ₛ, 1₃ₛ, 2₂ₛ, R₄ₛ, 4₁ₛ, 10ₓ; events and
+re-baselining; exclusions with reasons) [TRK-03]. Two additions:
 
 - **Slide changes** are events created automatically when the slide ID
-  changes, recommending new limits [TRK-04].
+  of an instrument changes; the status recommends new limits [TRK-04].
 - **Signal level** is tracked as a covariate; a fall below 50% of baseline
-  warns that the slide is fading [TRK-05].
+  (`[tracking] signal_warning_fraction`) warns that the slide is fading
+  [TRK-05].
+
+```bash
+mtwidget track list --db mt.sqlite                       # configurations and pairs
+mtwidget track status --db mt.sqlite --profile lsm980-mt.toml [--fail-on-rejection]
+mtwidget track chart --db mt.sqlite --metric lateral_width_mean --out charts/
+mtwidget track event --db mt.sqlite --instrument lsm980 --kind service \
+    --description "pinhole realigned" --rebaseline [--baseline-sessions 10]
+mtwidget track exclude --db mt.sqlite --session 12 --reason "slide dried out"
+mtwidget track include --db mt.sqlite --session 12 --reason "checked: fine"
+mtwidget track export --db mt.sqlite --out all.csv       # every metric, long table
+mtwidget track backup --db mt.sqlite --out /net/qc/mt-2027-01-31.sqlite
+mtwidget track import site2.sqlite --db mt.sqlite [--dry-run]
+mtwidget track audit --db mt.sqlite --since 2027-01-01 [--csv audit.csv]
+```
+
+`--instrument`, `--objective`, and `--channel` narrow `status` and `chart`.
+`event --rebaseline` takes the new baseline from the next N sessions
+(`--baseline-sessions`), a date range (`--baseline-range START END`), or
+target values (`--target lateral_width_mean=190,6`). `backup` checks the copy
+(integrity and row counts) and prints its SHA-256 [TRK-06]. `import` merges
+another MicrotubuleWidget database: rows already present (by their UUID) are
+skipped, so importing twice copies nothing. Charts need the `charts` extra
+(`pip install "microtubulewidget[charts]"`).
+
+`track status` shows the latest value of each tracked metric (`[tracking]
+metrics`, default `lateral_width_mean`, `axial_width_mean`, `signal_level`;
+for pairs `improvement_lateral`, `improvement_axial`) with its z-score, the
+rules it broke, and the spec limit.
 
 ## 10. Reports and exports
 
-| Report | Contents |
-|---|---|
-| Session | Metadata and processing; overview with accepted/rejected segments; counts by reason; width summaries and histograms; example cross-sections; average profiles vs predicted and bead-predicted; field dependence; checks; status; segment table sample; provenance |
-| Pair | Registered images; matched segments; ratio plot; improvement factors; bleaching check; theory |
-| Trend | Levey-Jennings charts, violations, events, summary for a configuration or pair |
-| Comparison | All configurations in a period side by side |
+| Report | Made by | Contents |
+|---|---|---|
+| Field (session) | `analyze --report` | Status; widths against predicted and bead-predicted; counts by reason; spec limits; latest Westgard status (with `--db`); overview with accepted segments green and rejected segments coloured by reason; width histograms; example cross-sections with fits; average profiles against predicted and bead-predicted; field dependence (width against focus depth and distance from the centre); sampling and saturation checks; a sample of the segment table; metadata with origins; provenance [REP-01] |
+| Pair | `pair --report` | Status; improvement factors with CIs and tests; spec limits; registration; both images with matched segments; per-segment ratio plot; bleaching check; theory; matched segments; provenance [REP-02] |
+| Trend | `report trend` | Per configuration and pair configuration: latest status of each tracked metric, every warning and rejection, events, Levey-Jennings charts, fading-slide warning [REP-03] |
+| Comparison | `report comparison` | All configurations of a period side by side with predicted and bead-predicted widths; pair improvements [CMP-06] |
+| Audit review | `report audit` | Audit entries of a period by action and user; exclusions, events, approvals, imports, backups [QA-06] |
 
-HTML (single file) and PDF; CSV and XLSX of stations, segments, fields, and
-pairs; centrelines as CSV. Output folders follow templates such as
-`{instrument}/{yyyy}/{date}_{file_stem}_s{series}`; files are never
-overwritten [REP-01 … REP-06].
+```bash
+mtwidget analyze cells.czi --profile lsm980-mt.toml --db mt.sqlite --out results/ \
+    --report html,pdf --xlsx --facility "Imaging Facility" --logo logo.png
+mtwidget report trend --db mt.sqlite --instrument lsm980 --since 2027-01-01 \
+    --profile lsm980-mt.toml --out reports/ --report html,pdf
+mtwidget report comparison --db mt.sqlite --since 2027-01-01 --until 2027-01-31 --out reports/
+mtwidget report audit --db mt.sqlite --since 2027-01-01 --out reports/ --report pdf
+```
+
+Reports are self-contained HTML (figures embedded) and PDF (`--page-size
+letter` or `a4`), built with PSFWidget's report styling; `--facility`,
+`--logo`, and `--footer` brand them [REP-04, REP-07]. Each carries an
+overall status (PASS, WARNING, FAIL, or NOT EVALUATED) and its provenance:
+versions, settings, profile hashes, source names and hashes, operator, and
+time [REP-06]. `report` writes HTML unless `--report` says otherwise.
+
+`--xlsx` writes a workbook beside the report: for a field the sheets Field,
+Segments, Stations, Profiles, and Inputs; for a pair Pair (matched
+segments), Summary, and both images' segments. The CSV tables of §7 are
+written in any case; centrelines are only in CSV.
+
+Report files are named by `--report-template`, a path below `--out` with the
+tokens `{instrument}`, `{objective}`, `{date}`, `{yyyy}`, `{mm}`, `{dd}`,
+`{file_stem}`, `{series}`, `{session}`, and `{kind}` (default
+`{file_stem}_s{series}_report` for fields, `{file_stem}_pair_report` for
+pairs, `{kind}_{date}` for database reports). Existing files are never
+overwritten: `_2`, `_3`, … is added [REP-05, QA-04].
 
 ## 11. Unattended runs
 
 As PSFWidget's `run` and `watch`, with one addition: in a watch folder, the
 confocal and SR images of a pair are analysed together once both have
-arrived; a lone image is analysed alone after `pair_wait` (default 2 hours)
-[AUT-02, AUT-03].
+arrived; a lone image waits `pair_wait` for its partner, then is analysed
+alone and listed as an *orphan* in the run summary [AUT-02, AUT-03]. Images
+that fit no pair rule are analysed at once.
 
 ```toml
-# mt-qc.toml
+# mt-qc.toml  (relative paths are relative to this file)
+[database]
+path = "C:/QC/mt.sqlite"            # local disk (NFR-12)
+psf_database = "C:/QC/qc.sqlite"    # PSFWidget results, read-only
+
+[output]
+root = "//server/qc/mt-reports"
+folder_template = "{instrument}/{yyyy}"
+report_template = "{date}_{file_stem}_s{series}"
+reports = ["html", "pdf"]
+xlsx = true
+page_size = "letter"                # or "a4"
+
+[branding]
+facility = "Light Microscopy Core"
+logo = "logo.png"
+
 [[watch]]
 folder = "D:/QC/LSM980-MT"
 profile = "profiles/lsm980-mt.toml"
 patterns = ["*.czi"]
+recursive = true
+series = "all"                      # or [0, 2]
+settle_seconds = 120                # unchanged this long before use
 pair_wait = "2 hours"
-
-[database]
-path = "C:/QC/mt.sqlite"
-psf_database = "C:/QC/qc.sqlite"   # PSFWidget results, read-only
+set = ["immersion_ri=1.518"]        # metadata overrides for every file (as --set)
+set_by_pattern = { "*_sr*" = ["resolution_enhancement=Airyscan"] }
 
 [schedule]
 ingest = "every 30 minutes"
-trend = "weekly monday 07:30"
-backup = "daily 22:00"
+trend_report = "weekly monday 07:30"
+trend_days = 90
+low_priority = true
+
+[alerts]
+status_file = "STATUS.json"         # in the output root
+alert_file = "ALERT.txt"
+
+[backup]
+folder = "//server/qc/backups/mt"
+schedule = "daily 22:00"
+keep = 30
 ```
+
+```bash
+mtwidget check-config mt-qc.toml          # validate; lists folders, rules, schedules
+mtwidget run --config mt-qc.toml          # run the due jobs once (Task Scheduler, cron)
+mtwidget run --config mt-qc.toml --job backup --fail-on-alert
+mtwidget watch --config mt-qc.toml        # or keep running, checking every minute
+```
+
+Schedules are PSFWidget's (`every 30 minutes`, `daily 22:00`,
+`weekly monday 07:30`, `monthly 1 06:00`, `off`, or `cron …`). Each file or
+pair is processed by the same code as `mtwidget analyze` and `mtwidget pair`,
+with the configuration's database, reports, and branding, and is recorded as
+`mtwidget-scheduler (<account>)` with the SHA-256 of the configuration file
+[QA-01, QA-03]. Overrides in `set` and `set_by_pattern` are recorded as
+entered by the user, as with `--set`; for pairs they apply to each side by
+its file name.
+
+Every file is processed on its own: an unreadable file is listed as an error
+and the others continue. A changed file (new size or time) counts as new.
+Under `<root>/_mtwidget/` are the run state, the lock against overlapping
+runs (a lock older than 6 hours is removed), `mtwidget.log`, and a JSON
+summary of every run. `STATUS.json` gives the latest status of every
+configuration and pair configuration; `ALERT.txt` exists while a latest
+result fails or a run had errors, and is removed when all is well. The
+backup job copies the database with SQLite's backup, verifies the copy,
+writes its SHA-256 next to it, and keeps the newest `keep` copies; the trend
+job writes one trend report per instrument over the last `trend_days`.
 
 ## 12. Records, review, and approval (GLP)
 
 Same as PSFWidget [QA-01 … QA-07]: every record carries user, host, and UTC
-time; the database is append-only with an audit trail; reports are signed
-with `mtwidget approve` (or *Approve…* in the GUI), with the signature in
-`<report>.signature.json` and the database; `mtwidget verify` checks a
-report; `mtwidget selftest` writes an IQ/OQ record; `mtwidget report audit`
-writes the audit review report.
+time; the database is append-only (updates and deletions are refused by the
+database itself) with an audit trail.
+
+```bash
+# Sign a report: approve (default) or --reject, with the meaning of the signature
+mtwidget approve results/2027/2027-01-15_cells_s0.pdf --db mt.sqlite --session 12 \
+    --meaning "reviewed and approved" --comment "OK" --user "J. Smith"
+# Check that a report is unchanged since it was signed
+mtwidget verify results/2027/2027-01-15_cells_s0.pdf --db mt.sqlite
+# Installation and operational qualification record
+mtwidget selftest --out iqoq/
+```
+
+`approve` records the signature (who, when, meaning, SHA-256 of the report,
+session or pair) in the database and in `<report>.signature.json`; a second
+review is the next revision (`<report>.signature_2.json`) and never replaces
+the first. `verify` exits 0 if an approval matches the report as it is now,
+7 if not (unsigned, rejected, or changed). `selftest` checks the PSFWidget
+version, the theory, width accuracy and reproducibility on synthetic fields,
+the selection of bundles, tilted, and saturated segments, pairing, and the
+records from TIFF to signed report; it writes a JSON IQ/OQ record with the
+environment and a sign-off block, and exits 1 if any check fails.
+`mtwidget report audit` writes the audit review report.
 
 ## 13. Python API
 
+`microtubulewidget.api` gathers what scripts need [UI-07]. Its functions run
+the same code as the command line and the GUI, so the results agree. The API
+reference (built with `python tools/build_api_docs.py`, published with the
+documentation) lists every public module and name.
+
+**One call per field or pair.** Metadata the file lacks is given with
+PSFWidget's override keys, as `--set` does; a file that still lacks a needed
+value raises `NotReadyError`, which names what is missing.
+
 ```python
-from microtubulewidget.io import read_stack
-from microtubulewidget.profiles import load_profile
-from microtubulewidget.analysis import analyze_stack, analyze_pair
-from microtubulewidget.tracking.store import ResultsDatabase
+from microtubulewidget.api import ResultsStore, analyze_file, analyze_pair
 
-profile = load_profile("lsm980-mt.toml")
-confocal = read_stack("cells_confocal.czi", profile=profile)
-airyscan = read_stack("cells_airyscan.czi", profile=profile, raw="cells_airyscan_raw.czi")
+field = analyze_file(
+    "cells_airyscan.czi",
+    profile="lsm980-mt.toml",
+    raw="cells_airyscan_raw.czi",  # saturation judged on the raw data
+    settings={"min_snr": 5},  # on top of the profile's [analysis]
+)
+lateral = field.result.lateral  # Summary in nm: mean, ci95_low, ci95_high, median, …
+print(field.result.status, lateral.mean, "nm")
+print(field.expectations)  # predicted widths, ratios, spec checks
 
-field = analyze_stack(airyscan, profile=profile)
-print(field.tubulin.lateral.mean_nm, field.tubulin.lateral.ci95_nm)
-
-pair = analyze_pair(confocal, airyscan, profile=profile)
-print(pair.improvement.lateral, pair.improvement.lateral_ci95)
-
-with ResultsDatabase("mt.sqlite") as db:
-    db.record(field)
-    db.record_pair(pair)
+pair = analyze_pair("cells_confocal.czi", "cells_airyscan.czi", profile="lsm980-mt.toml")
+print(pair.pair.lateral.factor, pair.pair.lateral.ci_low, pair.pair.lateral.ci_high)
 ```
+
+**Step by step.** `FieldSession` is what the analysis widget uses: open,
+override, analyse, review, record, report, approve.
+
+```python
+from microtubulewidget.api import FieldSession
+
+session = FieldSession()
+session.open("cells.czi", profile="lsm980-mt.toml")
+session.set_value("channel.1.excitation_nm", "488")  # an override, as --set
+print(session.problems())  # empty when ready
+done = session.analyze()
+session.decide(7, accept=False, reason="crosses another filament", reviewer="AB")
+session_id = session.record("mt.sqlite", user="AB")
+(report,) = session.write_report("reports", formats=("html",), database="mt.sqlite")
+session.approve(
+    report, "mt.sqlite", approved=True, meaning="reviewed and approved", comment="", reviewer="AB"
+)
+```
+
+`PairSession` does the same for two images (`.reference`, `.enhanced`,
+`.compare()`), and `TrackingSession` reads the control charts of a database
+(`.load()`, `.series()`, `.set_excluded()`, `.add_event()`). `ResultsStore`
+opens the results database directly; `analyze_volume` analyses a NumPy array
+with a known voxel size, without a file.
 
 ## 14. Troubleshooting
 
@@ -541,7 +803,7 @@ matching commands:
 | Status | Meaning |
 |---|---|
 | 0 | success |
-| 1 | `info --strict` / `analyze` / `pair`: not ready (missing metadata); `selftest`: a check failed |
+| 1 | `info` / `analyze` / `pair`: not ready (missing metadata); `selftest`: a check failed |
 | 2 | error (bad input, unreadable file, invalid profile or configuration, database error) |
 | 3 | `analyze` or `pair` with `--fail-on-spec`: a spec limit failed |
 | 4 | `track status --fail-on-rejection`: a latest session broke a rejection rule; `track restore-check`: the backup failed a check |

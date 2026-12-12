@@ -137,6 +137,12 @@ class MicrotubuleProfile:
     nucleus_margin_um: float = 1.0
     spec: Mapping[str, float] = field(default_factory=dict)
     baseline_sessions: int = 20
+    tracking_metrics: tuple[str, ...] = ()
+    """Metrics shown by ``track status``; empty for the default set."""
+    tracking_rules: tuple[str, ...] = ()
+    """Westgard rules; empty for all of PSFWidget's rules."""
+    signal_warning_fraction: float = 0.5
+    """Signal level below this fraction of its baseline warns of slide fading (TRK-05)."""
     sha256: str | None = None
 
     def processing_rule(self, rule_id: str) -> ProcessingRule:
@@ -367,10 +373,22 @@ def parse_profile(
     spec_data = _table(data, "spec", where)
     _check_keys(spec_data, SPEC_KEYS, f"{where} [spec]")
     tracking = _table(data, "tracking", where)
-    _check_keys(tracking, ("baseline_sessions",), f"{where} [tracking]")
+    _check_keys(
+        tracking,
+        ("baseline_sessions", "metrics", "rules", "signal_warning_fraction"),
+        f"{where} [tracking]",
+    )
     baseline = tracking.get("baseline_sessions", 20)
-    if isinstance(baseline, bool) or not isinstance(baseline, int) or baseline < 2:
-        raise MicrotubuleProfileError(f"{where} tracking.baseline_sessions must be an integer ≥ 2")
+    if isinstance(baseline, bool) or not isinstance(baseline, int) or baseline < 5:
+        raise MicrotubuleProfileError(f"{where} tracking.baseline_sessions must be an integer ≥ 5")
+    metrics, rules = _tracking_lists(tracking, where)
+    fading = _number(
+        tracking.get("signal_warning_fraction", 0.5), f"{where} tracking.signal_warning_fraction"
+    )
+    if not 0 < fading < 1:
+        raise MicrotubuleProfileError(
+            f"{where} tracking.signal_warning_fraction must be in (0, 1)"
+        )
     return MicrotubuleProfile(
         id=profile_id,
         instrument=instrument,
@@ -384,8 +402,39 @@ def parse_profile(
         nucleus_margin_um=margin,
         spec={k: _number(v, f"{where} spec.{k}") for k, v in spec_data.items()},
         baseline_sessions=baseline,
+        tracking_metrics=metrics,
+        tracking_rules=rules,
+        signal_warning_fraction=fading,
         sha256=sha256,
     )
+
+
+def _tracking_lists(
+    tracking: Mapping[str, Any], where: str
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    from psfwidget.tracking.westgard import parse_rules
+
+    from microtubulewidget.tracking.metrics import FIELD_METRICS, PAIR_METRICS
+
+    metrics: tuple[str, ...] = ()
+    if "metrics" in tracking:
+        values = tracking["metrics"]
+        if not isinstance(values, list) or not values:
+            raise MicrotubuleProfileError(f"{where} tracking.metrics must be a non-empty list")
+        unknown = sorted(set(map(str, values)) - set(FIELD_METRICS) - set(PAIR_METRICS))
+        if unknown:
+            raise MicrotubuleProfileError(f"{where} tracking.metrics: unknown metric(s) {unknown}")
+        metrics = tuple(dict.fromkeys(map(str, values)))
+    rules: tuple[str, ...] = ()
+    if "rules" in tracking:
+        values = tracking["rules"]
+        if not isinstance(values, list):
+            raise MicrotubuleProfileError(f"{where} tracking.rules must be a list of rule names")
+        try:
+            rules = tuple(r.value for r in parse_rules(values))
+        except ValueError as exc:
+            raise MicrotubuleProfileError(f"{where} tracking.rules: {exc}") from None
+    return metrics, rules
 
 
 def load_microtubule_profile(path: str | Path) -> MicrotubuleProfile:
@@ -409,6 +458,68 @@ def load_microtubule_profile(path: str | Path) -> MicrotubuleProfile:
     )
 
 
+def parse_profile_text(
+    text: str, base_dir: str | Path, name: str = "profile"
+) -> MicrotubuleProfile:
+    """Check the text of a profile, as the profile editor does before saving (UI-04).
+
+    Raises
+    ------
+    MicrotubuleProfileError
+        If it is not valid TOML or not a valid profile.
+    """
+    raw = text.encode("utf-8")
+    try:
+        data = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as exc:
+        raise MicrotubuleProfileError(f"{name}: not valid TOML: {exc}") from exc
+    return parse_profile(
+        data, Path(base_dir).resolve(), name, sha256=hashlib.sha256(raw).hexdigest()
+    )
+
+
+PROFILE_TEMPLATE = """# Microtubule profile: see the user manual, section 5.
+[profile]
+id = "my-scope-mt"
+psf_profile = "my-scope.toml"          # PSFWidget instrument profile, relative to this file
+
+[sample]
+product = "BPAE prepared slide"
+mountant_ri = 1.46
+tube_inner_nm = 12.5
+tube_outer_nm = 30.0
+
+[roles]
+tubulin = { channel = "green", emission_nm = 515 }   # BODIPY FL
+nucleus = { channel = "blue" }                       # DAPI
+
+[[processing]]
+id = "raw"
+match = { enhancement = "none" }
+
+[[processing]]
+id = "sr"
+match = { enhancement = "Airyscan" }
+raw_required = true
+
+[[pair]]
+id = "confocal-vs-sr"
+reference = { modality = "confocal", processing = "raw", pinhole_airy = 1.0 }
+enhanced = { processing = "sr" }
+max_time_min = 10
+
+[analysis]
+exclude_nucleus = true
+
+[spec]
+# lateral_width_nm_max = 260
+
+[tracking]
+baseline_sessions = 20
+"""
+"""A starting point for a new profile (UI-04)."""
+
+
 def is_microtubule_profile(path: str | Path) -> bool:
     """Whether a TOML file is a microtubule profile (it has ``profile.psf_profile``)."""
     try:
@@ -421,6 +532,7 @@ def is_microtubule_profile(path: str | Path) -> bool:
 
 __all__ = [
     "NONE_ENHANCEMENT",
+    "PROFILE_TEMPLATE",
     "ROLES",
     "SPEC_KEYS",
     "MicrotubuleProfile",
@@ -432,4 +544,5 @@ __all__ = [
     "is_microtubule_profile",
     "load_microtubule_profile",
     "parse_profile",
+    "parse_profile_text",
 ]

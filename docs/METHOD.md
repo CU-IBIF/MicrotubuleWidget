@@ -194,13 +194,44 @@ checks the confocal row.
 
 ### 4.1 Pairs (CMP)
 
-The confocal and SR images are registered by 3D phase correlation on the
-tubulin channel after resampling to the SR voxel size, refined to sub-pixel
-precision; the shift and its residual are reported. Segments are matched
-when their centrelines lie within 150 nm over at least 70% of the shorter
-one; ratios use only the common part. The improvement factor is the median
-matched ratio (confocal width / SR width) with a bootstrap CI and a Wilcoxon
-signed-rank test.
+Both images are analysed as above. The reference (confocal) tubulin channel
+is resampled onto the enhanced (SR) image's voxel grid (linear
+interpolation, first voxels aligned), which removes the scale difference.
+The lateral shift is found by cross-correlation of the maximum projections,
+zero-padded so that large shifts do not wrap around; the 3D shift is then
+refined on the overlapping parts. Both steps use the upsampled-DFT method
+(Guizar-Sicairos et al. 2008) to 1/20 voxel. The shift, the correlation of
+the registered images, and the fraction of the enhanced image inside the
+reference are reported (CMP-02).
+
+Accepted segments match when their station centres lie within 150 nm of the
+other segment's centreline (as a polyline through its stations, in the focal
+plane, after the shift) over at least 70% of the shorter segment; each
+segment is used once, best coverage first. Widths are compared on the common
+part only: the median lateral and axial FWHM of each segment's measured
+stations that lie within the tolerance of the other (CMP-03). The
+improvement factor is the median matched ratio (reference width / enhanced
+width) with a percentile bootstrap CI over matched segments (2000 draws,
+fixed seed) and a Wilcoxon signed-rank test of the log widths; the ratio of
+the field means and the predicted improvement (ratio of the predicted widths,
+§3) are given beside it (CMP-04). On SYN-PAIR (confocal-like 200 nm and
+SR-like 130 nm Gaussian PSFs, 0.05 and 0.035 µm pixels, a 3D shift of
+0.1, 0.27, −0.33 µm) the registration is within 10 nm and the paired factors
+within 2% of the truth (`tests/test_compare.py`).
+
+Unpaired images (different fields) are compared by the ratio of their
+length-weighted mean widths, with a CI from independent bootstraps of the two
+fields' segments and a Mann-Whitney test (CMP-05).
+
+The bleaching check (CMP-07) compares the signal per µm of filament of the
+two images on matched segments: amplitude × lateral FWHM × axial FWHM ×
+π/(4 ln 2), over the voxel volume, the counts above background per µm of
+filament. It does not depend on resolution or sampling (on SYN-PAIR it
+recovers a 30% signal loss to within 3%), but detector gain, detection
+efficiency, and processing differ between modalities and enter it too, so a
+warning (drop over 20%, second image against first) is a prompt to check
+rather than a measurement of bleaching. The SOP's alternating acquisition
+order lets the trend separate the two.
 
 ### 4.2 Decorrelation resolution (MET-11)
 

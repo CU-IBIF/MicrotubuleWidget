@@ -648,6 +648,62 @@ def make_microtubule_field(
     return result
 
 
+def make_pair(
+    rng: np.random.Generator,
+    *,
+    reference_optics: OpticsSpec,
+    enhanced_optics: OpticsSpec,
+    reference_voxel_um: Vector3 = (0.13, 0.05, 0.05),
+    enhanced_voxel_um: Vector3 = (0.13, 0.035, 0.035),
+    shape: tuple[int, int, int] = (24, 320, 320),
+    shift_um: Vector3 = (0.0, 0.0, 0.0),
+    signal_kept: float = 1.0,
+    camera: CameraSpec | None = None,
+    **field_options: object,
+) -> tuple[SyntheticField, SyntheticField]:
+    """Return a reference and an enhanced image of the same filaments (SYN-PAIR).
+
+    The reference is :func:`make_microtubule_field` with ``shape`` and the
+    reference voxel size; the enhanced image covers the same extent at its own
+    voxel size and optics, with the filaments at ``position - shift_um``, so
+    that a point of the enhanced image lies at ``point + shift_um`` in the
+    reference (the registration convention). ``signal_kept`` scales the
+    enhanced image's brightness, for the bleaching check.
+    """
+    reference = make_microtubule_field(
+        rng,
+        shape=shape,
+        voxel_size_um=reference_voxel_um,
+        optics=reference_optics,
+        camera=camera,
+        **field_options,  # type: ignore[arg-type]
+    )
+    extent = np.asarray(shape, dtype=np.float64) * np.asarray(reference_voxel_um)
+    enhanced_shape = tuple(round(e / v) for e, v in zip(extent, enhanced_voxel_um, strict=True))
+    moved = shift_filaments(reference.filaments, tuple(-s for s in shift_um))  # type: ignore[arg-type]
+    dimmed = tuple(
+        Filament(
+            f.points_um,
+            f.photons_per_um * signal_kept,
+            members=f.members,
+            member_spacing_nm=f.member_spacing_nm,
+            label=f.label,
+        )
+        for f in moved
+    )
+    enhanced = render_field(
+        enhanced_shape,
+        enhanced_voxel_um,
+        dimmed,
+        enhanced_optics,
+        rng,
+        camera=camera or reference.camera,
+        tube=reference.truth.tube,
+    )
+    enhanced.metadata.update({"shift_um": list(shift_um), "signal_kept": signal_kept})
+    return reference, enhanced
+
+
 __all__ = [
     "CameraSpec",
     "Filament",
@@ -658,6 +714,7 @@ __all__ = [
     "ground_truth",
     "make_bundle",
     "make_microtubule_field",
+    "make_pair",
     "optics_from_theory",
     "peak_photons_per_voxel",
     "render_field",
