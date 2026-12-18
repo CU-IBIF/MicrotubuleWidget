@@ -86,7 +86,7 @@ class ComparisonWidget(QWidget):
         form.addRow("Reference", reference_layout)
         self.enhanced_edit, enhanced_layout = path_row(
             self,
-            "enhanced image, e.g. Airyscan, NSPARC, Live-SR",
+            "enhanced image, e.g. Airyscan; empty when the reference file holds both",
             title="Enhanced image",
             file_filter=FILE_FILTER,
         )
@@ -109,8 +109,16 @@ class ComparisonWidget(QWidget):
         self.side_combo = QComboBox()
         for side in SIDES:
             self.side_combo.addItem(side, side)
-        self.side_combo.currentIndexChanged.connect(lambda _: self._fill_metadata())
-        meta_layout.addLayout(row(QLabel("Image"), self.side_combo))
+        self.side_combo.currentIndexChanged.connect(lambda _: self._fill_side())
+        self.tubulin_combo = QComboBox()
+        self.tubulin_combo.setToolTip(
+            "The tubulin channel of this image. With one file for both images, choose its "
+            "confocal channel for the reference and its Airyscan channel for the enhanced one."
+        )
+        self.tubulin_combo.activated.connect(lambda _: self._tubulin_chosen())
+        meta_layout.addLayout(
+            row(QLabel("Image"), self.side_combo, QLabel("Tubulin"), self.tubulin_combo)
+        )
         self.metadata_table = QTableWidget(0, 3)
         self.metadata_table.setHorizontalHeaderLabels(["Field", "Value", "From"])
         self.metadata_table.horizontalHeader().setSectionResizeMode(
@@ -217,33 +225,83 @@ class ComparisonWidget(QWidget):
     def open_files(self) -> None:
         """Open both images with the profile."""
         paths = [self.reference_edit.text().strip(), self.enhanced_edit.text().strip()]
-        if not all(paths):
-            self._say("Choose both images first.", error=True)
+        if not paths[0]:
+            self._say("Choose both images first (or one file that holds both).", error=True)
             return
+        paths[1] = paths[1] or paths[0]  # one file: e.g. confocal and Airyscan channels
         profile = self.profile_edit.text().strip() or None
 
-        def work() -> None:
+        def work() -> tuple[int, int] | None:
             for side, path in zip(self.session.sides().values(), paths, strict=True):
                 side.profile_path = None
+                side.source.tubulin = None
                 side.open(path, profile=profile)
             self.session.run = None
+            return self.session.split_tubulin()
 
-        self.runner.run(work, lambda _: self._opened(), "Opening")
+        self.runner.run(work, self._opened, "Opening")
 
-    def _opened(self) -> None:
+    def _opened(self, split: tuple[int, int] | None = None) -> None:
         self.top_tabs.setCurrentIndex(1)
+        self._show_images()
+        self.layers.clear_segments()
+        self._fill_side()
+        self._fill_rules()
+        self.summary_text.clear()
+        self.ratio_label.clear()
+        if split is not None:
+            self._say(
+                f"Opened one file for both images: tubulin channel {split[0]} is the "
+                f"reference and {split[1]} the enhanced image. Check them, and each "
+                "image's modality, in the Metadata tab."
+            )
+        elif self.session.one_file():
+            self._say(
+                "Opened one file for both images: choose each image's tubulin channel "
+                "in the Metadata tab."
+            )
+        else:
+            self._say("Opened both images.")
+
+    def _show_images(self) -> None:
+        """Show each image's channels; those of a one-file pair once."""
         images = []
-        for name, side in self.session.sides().items():
+        sides = self.session.sides()
+        if self.session.one_file():
+            sides = {"both": sides["reference"]}
+        for name, side in sides.items():
             images += [
                 replace(layer, name=f"{name}: {layer.name}") for layer in side.image_layers()
             ]
         self.layers.show_images(images)
-        self.layers.clear_segments()
+
+    def _fill_side(self) -> None:
+        """Show the chosen image's tubulin channel and metadata."""
+        side = self._side()
+        combo = self.tubulin_combo
+        combo.blockSignals(True)
+        combo.clear()
+        if side.stack is not None:
+            found = side.opened.roles.tubulin.index if side.opened is not None else None
+            combo.addItem("by profile" if found is None else f"by profile ({found})", None)
+            for index in range(side.stack.n_channels):
+                name = side.stack.metadata.channels[index].name
+                combo.addItem(f"{index}: {name.value if name is not None else 'channel'}", index)
+            if side.source.tubulin is not None:
+                combo.setCurrentIndex(combo.findData(side.source.tubulin))
+        combo.blockSignals(False)
         self._fill_metadata()
+
+    def _tubulin_chosen(self) -> None:
+        try:
+            self._side().set_role("tubulin", self.tubulin_combo.currentData())
+        except Exception as exc:
+            self._say(f"tubulin: {exc}", error=True)
+            return
+        self.session.run = None
+        self._show_images()
+        self._fill_side()
         self._fill_rules()
-        self.summary_text.clear()
-        self.ratio_label.clear()
-        self._say("Opened both images.")
 
     def _fill_rules(self) -> None:
         self.rule_combo.clear()

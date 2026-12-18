@@ -240,7 +240,13 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     pair.add_argument("reference", help="reference image file (e.g. confocal)")
-    pair.add_argument("enhanced", help="enhanced image file (e.g. Airyscan, NSPARC, Live-SR)")
+    pair.add_argument(
+        "enhanced",
+        nargs="?",
+        help="enhanced image file (e.g. Airyscan, NSPARC, Live-SR); leave out when one file "
+        "holds both, e.g. confocal and Airyscan-processed channels, and give "
+        "--reference-tubulin and --enhanced-tubulin",
+    )
     for side in ("reference", "enhanced"):
         pair.add_argument(
             f"--{side}-series", type=int, default=0, help=f"series of the {side} image"
@@ -254,6 +260,14 @@ def build_parser() -> argparse.ArgumentParser:
             help=f"metadata override for the {side} image only; may be repeated",
         )
         pair.add_argument(f"--{side}-processing", help=f"processing of the {side} image")
+        for role in ("tubulin", "nucleus"):
+            pair.add_argument(
+                f"--{side}-{role}",
+                type=int,
+                metavar="INDEX",
+                help=f"{role} channel of the {side} image (default: --{role}); with one "
+                "file for both images, e.g. its confocal and Airyscan channels",
+            )
     _add_source_options(pair)
     _add_analysis_options(pair)
     pair.add_argument("--rule", help="pair rule id of the profile (default: the one that fits)")
@@ -458,24 +472,19 @@ def _load_profiles(path: str | None) -> tuple[MicrotubuleProfile | None, Any]:
 
 
 def _read(path: str, series: int, args: argparse.Namespace, instrument: Any) -> Any:
-    from psfwidget.io import UnsupportedFileError, parse_assignments, read_stack
-
-    from microtubulewidget.acquisition import explain_read_error
+    from psfwidget.io import parse_assignments, read_stack
 
     overrides = parse_assignments(args.assignments) if args.assignments else None
-    try:
-        return read_stack(
-            path,
-            series=series,
-            timepoint=args.timepoint,
-            tile=args.tile,
-            profile=instrument,
-            objective_id=args.objective,
-            overrides=overrides,
-            compute_hash=not args.no_hash,
-        )
-    except UnsupportedFileError as exc:
-        raise UnsupportedFileError(explain_read_error(str(exc))) from exc
+    return read_stack(
+        path,
+        series=series,
+        timepoint=args.timepoint,
+        tile=args.tile,
+        profile=instrument,
+        objective_id=args.objective,
+        overrides=overrides,
+        compute_hash=not args.no_hash,
+    )
 
 
 def _with_sample(stack: Any, profile: MicrotubuleProfile | None) -> Any:
@@ -868,13 +877,19 @@ def _run_analyze(args: argparse.Namespace) -> int:
     return EXIT_SPEC_FAIL if args.fail_on_spec and failed else EXIT_OK
 
 
+def _first(*values: int | None) -> int | None:
+    return next((v for v in values if v is not None), None)
+
+
 def _side_args(args: argparse.Namespace, side: str) -> argparse.Namespace:
     values = dict(vars(args))
     values.update(
-        path=getattr(args, side),
+        path=getattr(args, side) or args.reference,
         series=getattr(args, f"{side}_series"),
         assignments=[*args.assignments, *getattr(args, f"{side}_assignments")],
         processing=getattr(args, f"{side}_processing"),
+        tubulin=_first(getattr(args, f"{side}_tubulin", None), args.tubulin),
+        nucleus=_first(getattr(args, f"{side}_nucleus", None), args.nucleus),
         raw=None,
         raw_series=0,
         expected=None,

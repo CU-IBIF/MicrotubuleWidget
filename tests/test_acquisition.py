@@ -233,26 +233,58 @@ def test_region_mask() -> None:
         region_mask((5, 5), [[[0, 0, 0], [1, 1, 1], [2, 0, 0]]])
 
 
+class _RawAiryscanScene:
+    """A czifile scene with an H (phase) axis, as ZEN writes raw Airyscan files."""
+
+    name = "raw Airyscan"
+    dtype = np.dtype(np.uint8)
+
+    def __init__(self, sizes: dict[str, int], data: np.ndarray) -> None:
+        self.sizes, self._data = sizes, data
+
+    @property
+    def dims(self) -> tuple[str, ...]:
+        return tuple(self.sizes)
+
+    @property
+    def start(self) -> tuple[int, ...]:
+        return tuple(0 for _ in self.sizes)
+
+    def __call__(self, **selection: int) -> _RawAiryscanScene:
+        index = tuple(selection.get(axis, slice(None)) for axis in self.sizes)
+        sizes = {axis: n for axis, n in self.sizes.items() if axis not in selection}
+        return _RawAiryscanScene(sizes, self._data[index])
+
+    def asarray(self) -> np.ndarray:
+        return self._data
+
+
 @pytest.mark.req("IMP-01")
-def test_raw_airyscan_phase_axis_is_explained(
+def test_raw_airyscan_file_opens_at_phase_h1(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    from psfwidget.io import UnsupportedFileError
-
-    from microtubulewidget.acquisition import explain_read_error
     from microtubulewidget.cli import _read, build_parser
 
-    error = (
-        "unsupported image axes ['H'] with sizes {'H': 4}; "
-        "only T, M (tiles), C, Z, Y, X are handled"
-    )
-    assert "Airyscan Processing" in explain_read_error(error)
-    assert explain_read_error("series 3 is out of range") == "series 3 is out of range"
+    data = np.arange(4 * 3 * 2 * 4 * 5, dtype=np.uint8).reshape(4, 3, 2, 4, 5)
+    scene = _RawAiryscanScene({"H": 4, "C": 3, "Z": 2, "Y": 4, "X": 5}, data)
 
-    def raw_airyscan(*args: object, **kwargs: object) -> None:
-        raise UnsupportedFileError(error)
+    class RawFile:
+        xml_element = None
 
-    monkeypatch.setattr("psfwidget.io.read_stack", raw_airyscan)
-    args = build_parser().parse_args(["info", str(tmp_path / "raw.czi")])
-    with pytest.raises(UnsupportedFileError, match="open the processed file"):
-        _read(args.path, 0, args, None)
+        def __init__(self, _path: object) -> None:
+            self.scenes = {0: scene}
+
+        def __enter__(self) -> RawFile:
+            return self
+
+        def __exit__(self, *_: object) -> None:
+            pass
+
+    monkeypatch.setattr("czifile.CziFile", RawFile)
+    path = tmp_path / "raw.czi"
+    path.write_bytes(b"CZI")
+    args = build_parser().parse_args(["info", str(path), "--no-hash"])
+    stack = _read(args.path, 0, args, None)
+    assert stack.shape == (3, 2, 4, 5)
+    np.testing.assert_array_equal(stack.channel(2), data[0, 2])
+    assert any("only H1 was read" in w for w in stack.metadata.warnings)

@@ -559,3 +559,81 @@ def test_pair_records_in_database(
         assert values["improvement_lateral"].value == pytest.approx(1.405, rel=0.02)
     assert main(["compare", "--db", str(db)]) == EXIT_OK
     assert "1 pairs; improvement lateral 1.4" in capsys.readouterr().out
+
+
+@pytest.fixture(scope="module")
+def one_file_pair(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A processed Airyscan file as ZEN writes it: confocal channel first, Airyscan second."""
+    from microtubulewidget.synthetic import OpticsSpec, make_pair
+
+    folder = tmp_path_factory.mktemp("one-file-pair")
+    confocal, airyscan = make_pair(
+        np.random.default_rng(5),
+        reference_optics=OpticsSpec((0.45, 0.18, 0.18)),
+        enhanced_optics=OpticsSpec((0.40, 0.125, 0.125)),
+        enhanced_voxel_um=(0.13, 0.05, 0.05),  # one file: one pixel grid
+        n_single=14,
+        shape=(24, 256, 256),
+    )
+    vz, vy, vx = confocal.voxel_size_um
+    path = folder / "airyscan-processed.tif"
+    tifffile.imwrite(
+        path,
+        np.stack([confocal.data, airyscan.data], axis=1),  # ZCYX
+        imagej=True,
+        resolution=(1 / vx, 1 / vy),
+        metadata={"spacing": vz, "unit": "um", "axes": "ZCYX"},
+    )
+    return path
+
+
+ONE_FILE_METADATA = [
+    "--set",
+    "numerical_aperture=1.4",
+    "--set",
+    "immersion_ri=1.518",
+    "--set",
+    "modality=confocal",
+    "--set",
+    "channel.0.excitation_nm=488",
+    "--set",
+    "channel.1.excitation_nm=488",
+    "--set",
+    "channel.0.pinhole_airy=1",
+    "--set",
+    "channel.1.pinhole_airy=1",
+    "--enhanced-set",
+    "resolution_enhancement=Airyscan",
+]
+
+
+@pytest.mark.req("CMP-01", "CMP-02", "CMP-03", "IMP-03")
+def test_pair_of_two_channels_of_one_file(
+    one_file_pair: Path,
+    pair_files: dict[str, Path],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    args = [
+        "pair",
+        str(one_file_pair),
+        "--reference-tubulin",
+        "0",
+        "--enhanced-tubulin",
+        "1",
+        "--profile",
+        str(pair_files["mt"]),
+        *ONE_FILE_METADATA,
+        "--out",
+        str(tmp_path),
+        "--no-hash",
+    ]
+    assert main(args) == EXIT_OK
+    out = capsys.readouterr().out
+    assert "airyscan-processed.tif series 0 vs airyscan-processed.tif series 0" in out
+    stem = "airyscan-processed_s0_c0__airyscan-processed_s0_c1"
+    record = json.loads((tmp_path / f"{stem}_pair.json").read_text(encoding="utf-8"))
+    pair = record["pair"]
+    assert pair["enhanced"]["processing"] == "sr"
+    assert pair["registration"]["shift_um"] == pytest.approx([0.0, 0.0, 0.0], abs=0.02)
+    assert pair["improvement_lateral"]["factor"] > 1.2

@@ -8,7 +8,7 @@
 | Task | Status | Notes |
 |---|---|---|
 | T0.1 Scaffolding | **Done** | `pyproject.toml` (hatchling + hatch-vcs versions from git), src layout, ruff, mypy (strict), pre-commit, CI (lint, types, traceability, licences; tests on Windows, macOS, Linux × Python 3.12–3.14; a report-only job against PSFWidget `main`), requirement markers (`@pytest.mark.req`, `--req-report`), `tools/traceability.py` (now with the user-needs column), coverage gate 85% |
-| T0.2 PSFWidget dependency | **Done** | Pinned to PSFWidget commit `44e36899` (no release yet); supported range checked at run time (`microtubulewidget.compat`, NFR-13); API inventory and upstream requests in [PSFWIDGET_API.md](PSFWIDGET_API.md). Clean install from the pin verified |
+| T0.2 PSFWidget dependency | **Done** | Pinned to PSFWidget commit `9c0f285e` (no release yet); supported range checked at run time (`microtubulewidget.compat`, NFR-13); API inventory and upstream requests in [PSFWIDGET_API.md](PSFWIDGET_API.md). Clean install from the pin verified |
 | T0.3 Reference data | **Waiting on facility** | List of wanted files in [tests/data/README.md](../tests/data/README.md), per the [acquisition SOP](manual/ACQUISITION_SOP.md) |
 | T0.4 Synthetic generator | **Done** | `microtubulewidget.synthetic`: worm-like-chain and straight filaments, labelled-tube fluorophores, Gaussian PSF (or widths from PSFWidget's theory), camera model; bundles, tilted, saturated filaments; pairs from the same filaments. Rendered noise-free profiles match the ground truth within 0.2% (measured 0.02%) |
 | T0.5 Licence audit | **Done** | [LICENSE_AUDIT.md](LICENSE_AUDIT.md): 0 violations; `scikit-image` adopted, `skan` not |

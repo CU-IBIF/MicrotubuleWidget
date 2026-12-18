@@ -130,13 +130,15 @@ def analyze_file(
 
 def analyze_pair(
     reference: str | Path,
-    enhanced: str | Path,
+    enhanced: str | Path | None = None,
     *,
     profile: str | Path | None = None,
     reference_series: int = 0,
     enhanced_series: int = 0,
     reference_metadata: Mapping[str, Any] | None = None,
     enhanced_metadata: Mapping[str, Any] | None = None,
+    reference_tubulin: int | None = None,
+    enhanced_tubulin: int | None = None,
     settings: Mapping[str, Any] | None = None,
     rule: str | None = None,
     unpaired: bool = False,
@@ -147,7 +149,9 @@ def analyze_pair(
     Parameters
     ----------
     reference, enhanced
-        The reference (e.g. confocal) and enhanced (e.g. Airyscan) images.
+        The reference (e.g. confocal) and enhanced (e.g. Airyscan) images. Without
+        ``enhanced``, both are channels of the ``reference`` file, e.g. an Airyscan
+        file with confocal and Airyscan-processed channels: give both tubulin channels.
     profile
         Microtubule profile with the pair rules.
     reference_series, enhanced_series
@@ -155,6 +159,8 @@ def analyze_pair(
     reference_metadata, enhanced_metadata
         Metadata overrides of each image, as ``--reference-set`` and
         ``--enhanced-set``.
+    reference_tubulin, enhanced_tubulin
+        Tubulin channel of each image; by default from the profile, emission, or name.
     settings
         Analysis settings for both images.
     rule
@@ -178,15 +184,21 @@ def analyze_pair(
     session.rule = rule
     session.unpaired = unpaired
     sides = (
-        (session.reference, reference, reference_series, reference_metadata),
-        (session.enhanced, enhanced, enhanced_series, enhanced_metadata),
+        (session.reference, reference, reference_series, reference_metadata, reference_tubulin),
+        (
+            session.enhanced,
+            reference if enhanced is None else enhanced,
+            enhanced_series,
+            enhanced_metadata,
+            enhanced_tubulin,
+        ),
     )
-    for side, path, series, metadata in sides:
+    for side, path, series, metadata, tubulin in sides:
         side.compute_hash = compute_hash
         side.source.path = Path(path)
         side.source.series = series
         side.profile_path = None if profile is None else Path(profile)
-        _prepare(side, metadata=metadata, settings=settings, tubulin=None, nucleus=None)
+        _prepare(side, metadata=metadata, settings=settings, tubulin=tubulin, nucleus=None)
     try:
         return session.compare()  # type: ignore[no-any-return]
     except ValueError as exc:

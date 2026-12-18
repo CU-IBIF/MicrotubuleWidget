@@ -44,6 +44,21 @@ field = analyze_file("cells.czi", profile="lsm980-mt.toml")
 print(field.result.status, field.result.lateral.mean, "nm")
 ```
 
+### Upgrading
+
+Close napari, then in the same environment:
+
+```bash
+python -m pip install --upgrade "microtubulewidget[napari] @ git+https://github.com/CU-IBIF/MicrotubuleWidget.git"
+mtwidget selftest
+```
+
+This also updates PSFWidget to the commit MicrotubuleWidget is pinned to. If
+the self-test reports an incompatible PSFWidget, run
+`python -m pip uninstall -y microtubulewidget psfwidget` and install again.
+For validated (QC) installations, see
+[manual §2.1](docs/manual/USER_MANUAL.md#21-upgrading-an-existing-installation).
+
 ## Documentation
 
 | Document | For |

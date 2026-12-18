@@ -12,7 +12,7 @@
 ## Contents
 
 1. [Introduction](#1-introduction)
-2. [Installation](#2-installation)
+2. [Installation](#2-installation) ([upgrading](#21-upgrading-an-existing-installation))
 3. [Preparing and acquiring images](#3-preparing-and-acquiring-images)
 4. [The napari GUI](#4-the-napari-gui)
 5. [Microtubule profiles](#5-microtubule-profiles)
@@ -101,6 +101,47 @@ If PSFWidget is already installed, the same environment is used; the
 self-test fails with a clear message if the installed PSFWidget version is
 not compatible [NFR-13]. PSFWidget's [install guide](https://github.com/CU-IBIF/PSFWidget/blob/main/docs/manual/INSTALL.md)
 applies otherwise unchanged (Windows, macOS, Linux; scheduled tasks).
+
+### 2.1 Upgrading an existing installation
+
+Close napari first. Then, in the same environment (activate it as for the
+first install):
+
+```bash
+python -m pip install -U "microtubulewidget[napari,reports] @ git+https://github.com/CU-IBIF/MicrotubuleWidget.git"
+mtwidget --version
+mtwidget selftest
+```
+
+`-U` (upgrade) fetches the latest `main` and, with it, the PSFWidget commit it
+is pinned to. Use the same extras as for the first install. To install a
+particular version or branch, add it to the URL, e.g.
+`...MicrotubuleWidget.git@v1.0.0`.
+
+If the self-test says the installed PSFWidget is not compatible (pip can
+keep an older git install of the same version number), reinstall both:
+
+```bash
+python -m pip uninstall -y microtubulewidget psfwidget
+python -m pip install "microtubulewidget[napari,reports] @ git+https://github.com/CU-IBIF/MicrotubuleWidget.git"
+```
+
+**For QC records**, upgrade to a release with its validated pins, as for the
+first install, and qualify it again:
+
+1. Back up each results database:
+   `mtwidget track backup --db mt.sqlite --out mt-before-X.Y.Z.sqlite`.
+2. Install the release:
+   `python -m pip install -U -r validated-napari.txt microtubulewidget-X.Y.Z-py3-none-any.whl`.
+3. Run `mtwidget selftest --out qualification/` and sign the IQ/OQ record [QA-05].
+4. Open each database once with the new version (`mtwidget track list --db mt.sqlite`);
+   a database is upgraded in place, and the upgrade is in its audit trail.
+5. Read the release's `CHANGELOG.md`: where the computation of a tracked
+   metric changed, add a tracking event (`mtwidget track event`) so that
+   control charts show where the change came in.
+
+Profiles, results databases, and reports from earlier versions keep working;
+the changelog lists any exception.
 
 ## 3. Preparing and acquiring images
 
@@ -218,9 +259,15 @@ above, tabs 4–5 below.
 
 1. **Images of one field.** Give the reference (e.g. confocal) and enhanced
    (e.g. Airyscan) files, a profile, and *Open both*. Both are shown, the
-   reference magenta and the enhanced image green.
+   reference magenta and the enhanced image green. **One file holding both**,
+   such as an Airyscan file from ZEN with the confocal channels first and the
+   Airyscan-processed channels after them: give it as the reference and leave
+   *Enhanced* empty. When the file has two tubulin channels (by emission or
+   name), the first becomes the reference and the second the enhanced image.
 2. **Metadata.** Choose *Image* (reference or enhanced) to see and override
-   that image's metadata, as in section 4.1.
+   that image's metadata, as in section 4.1, and its *Tubulin* channel. With
+   one file, check each image's tubulin channel and set each image's modality
+   and SR mode here: the file has one set of values for both.
 3. **Compare.** The widget shows the profile's pair rule that fits the two
    images (by modality, SR mode, and processing) and lets you choose another
    [CMP-01]. Tick *unpaired* when the images are not of the same field: only
@@ -382,6 +429,11 @@ Recording needs the instrument id (from the profile, or
 `analyze` also takes `--raw FILE` (and `--raw-series N`): the raw acquisition
 of a processed image, on which saturation is then judged [IMP-07]. The raw
 image must have the same size in z, y, and x as the processed one.
+A raw Airyscan CZI from ZEN has an H (phase) axis: only phase H1 is read,
+which holds the confocal and Airyscan sum channels, and the metadata warns of
+it. A raw Airyscan detector channel keeps only part of its data at H1, so
+measure widths on the file that ZEN's Airyscan Processing writes, and judge
+saturation on the sum channel (IMP-01, IMP-07).
 `--expected AXIAL,LATERAL` (µm) replaces the theoretical width,
 `--setting KEY=VALUE` changes an analysis setting on top of the profile's
 `[analysis]`, and `--out DIR` / `--overwrite` place the results.
@@ -514,6 +566,18 @@ both can be set in the *Analyse* tab), or
 no spec limits and no control limits yet.
 
 ## 8. Comparing modalities and instruments
+
+The two images may be two files, two series of one file, or two channels of
+one file, e.g. an Airyscan file with confocal (C1–C3) and Airyscan-processed
+(C4–C6) channels:
+
+```bash
+mtwidget pair airyscan-processed.czi --reference-tubulin 1 --enhanced-tubulin 4 \
+    --profile lsm980-mt.toml --enhanced-set resolution_enhancement=Airyscan
+```
+
+Channel numbers count from 0. `--reference-set` and `--enhanced-set` give each
+image its own metadata (modality, SR mode, pinhole).
 
 - **Pairing** [CMP-01]: the profile's `[[pair]]` rules say what the reference
   and the enhanced image are (modality, enhancement, processing id, pinhole
