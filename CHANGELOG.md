@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Fixes
+
+- napari 0.10: a task that failed in a widget also raised a `TypeError`
+  (`create_worker.<locals>.<lambda>() takes 2 positional arguments but 3 were
+  given`) that hid the real error; widgets now start their workers without
+  `create_worker`, and the error is shown once.
+- Raw Airyscan CZI files (with an H, phase, axis) still cannot be read; the
+  error now says so and to open the file that ZEN's Airyscan Processing
+  writes (IMP-01).
+
 ### M6 (documentation, release, validation)
 
 - `microtubulewidget.api`: `analyze_file` and `analyze_pair` analyse files in

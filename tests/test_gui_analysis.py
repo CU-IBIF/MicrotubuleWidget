@@ -179,3 +179,19 @@ def test_series_choice(make_napari_viewer: Any, tmp_path: Path) -> None:
     widget.change_series()
     assert not widget.select_file(tmp_path / "missing.tif")
     assert "Cannot read" in widget.message_label.text()
+
+
+@pytest.mark.req("UI-05")
+def test_failed_work_is_reported_once(make_napari_viewer: Any, qtbot: Any) -> None:
+    """A task that fails shows its error, and nothing else raises (napari 0.10 bug)."""
+    viewer = make_napari_viewer()
+    widget = AnalysisWidget(viewer)
+    viewer.window.add_dock_widget(widget)
+
+    def fails() -> None:
+        raise ValueError("unsupported image axes ['H'] with sizes {'H': 4}")
+
+    widget.runner.run(fails, lambda _: None, "Opening")
+    _wait(qtbot, widget, lambda: "Opening failed" in widget.message_label.text())
+    assert "axes ['H']" in widget.message_label.text()
+    qtbot.wait(100)  # pytest-qt fails the test if a slot raised meanwhile

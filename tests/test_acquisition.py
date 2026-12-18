@@ -231,3 +231,28 @@ def test_region_mask() -> None:
     assert not region_mask((5, 5), []).any()
     with pytest.raises(ValueError, match="vertices"):
         region_mask((5, 5), [[[0, 0, 0], [1, 1, 1], [2, 0, 0]]])
+
+
+@pytest.mark.req("IMP-01")
+def test_raw_airyscan_phase_axis_is_explained(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from psfwidget.io import UnsupportedFileError
+
+    from microtubulewidget.acquisition import explain_read_error
+    from microtubulewidget.cli import _read, build_parser
+
+    error = (
+        "unsupported image axes ['H'] with sizes {'H': 4}; "
+        "only T, M (tiles), C, Z, Y, X are handled"
+    )
+    assert "Airyscan Processing" in explain_read_error(error)
+    assert explain_read_error("series 3 is out of range") == "series 3 is out of range"
+
+    def raw_airyscan(*args: object, **kwargs: object) -> None:
+        raise UnsupportedFileError(error)
+
+    monkeypatch.setattr("psfwidget.io.read_stack", raw_airyscan)
+    args = build_parser().parse_args(["info", str(tmp_path / "raw.czi")])
+    with pytest.raises(UnsupportedFileError, match="open the processed file"):
+        _read(args.path, 0, args, None)
