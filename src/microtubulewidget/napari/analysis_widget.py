@@ -9,6 +9,7 @@ All logic is in :class:`~microtubulewidget.napari.session.FieldSession`.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -18,16 +19,19 @@ from qtpy.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
     QComboBox,
+    QDoubleSpinBox,
     QFormLayout,
-    QGroupBox,
     QHeaderView,
     QLabel,
     QLineEdit,
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
+    QSpinBox,
+    QSplitter,
     QTableWidget,
     QTableWidgetItem,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -47,6 +51,7 @@ from microtubulewidget.napari._common import (
     row,
 )
 from microtubulewidget.napari.session import FieldSession, SegmentPaths, default_user
+from microtubulewidget.settings import AnalysisSettings
 
 SEGMENT_COLUMNS = ("Segment", "Status", "Lateral (nm)", "Axial (nm)", "Length (µm)", "Review")
 DEFAULT_MEANING = "reviewed and approved"
@@ -109,9 +114,10 @@ class LayerSet:
             ndim=3,
             shape_type="path",
             edge_color=spec.colours or "red",
-            edge_width=EDGE_WIDTH_UM,
+            edge_width=EDGE_WIDTH_UM / spec.scale[-1],  # in pixels
             features=spec.features if spec.paths else None,
             translate=spec.translate,
+            scale=spec.scale,
             name=spec.name,
         )
         self.segments[key] = layer
@@ -146,6 +152,33 @@ class LayerSet:
         self.segments = {}
 
 
+class _SortItem(QTableWidgetItem):
+    """A table cell that sorts numbers by value, numbers before text, and text by name."""
+
+    def _key(self) -> tuple[int, float, str]:
+        text = self.text()
+        try:
+            return (0, float(text), "")
+        except ValueError:
+            return (1, 0.0, text.lower())
+
+    def __lt__(self, other: QTableWidgetItem) -> bool:
+        if isinstance(other, _SortItem):
+            return self._key() < other._key()
+        return bool(super().__lt__(other))
+
+
+def _length_spin(value: float, low: float, high: float) -> QDoubleSpinBox:
+    """Return a spin box for a length in micrometres."""
+    spin = QDoubleSpinBox()
+    spin.setRange(low, high)
+    spin.setDecimals(1)
+    spin.setSingleStep(0.5)
+    spin.setSuffix(" µm")
+    spin.setValue(value)
+    return spin
+
+
 class AnalysisWidget(QWidget):
     """Analyse one microtubule field in napari (UI-01)."""
 
@@ -161,11 +194,21 @@ class AnalysisWidget(QWidget):
         self._series_path: str | None = None
         self.series_index = 0
         self._filling = False
+        self._settings_profile: object = ()
+        """The profile the Analyse tab's selection controls were last set from."""
 
         layout = QVBoxLayout(self)
+        # Two panels (UI-01): setting up (1–3) above, results and outputs (4–6) below.
+        self.top_tabs = QTabWidget()
+        self.bottom_tabs = QTabWidget()
+        splitter = QSplitter(Qt.Orientation.Vertical)
+        splitter.addWidget(self.top_tabs)
+        splitter.addWidget(self.bottom_tabs)
+        splitter.setChildrenCollapsible(False)
+        layout.addWidget(splitter, stretch=1)
 
         # ---------------------------------------------------- file
-        source = QGroupBox("1. File")
+        source = QWidget()
         form = QFormLayout(source)
         self.path_edit, path_layout = path_row(
             self,
@@ -203,11 +246,12 @@ class AnalysisWidget(QWidget):
         self.open_button = QPushButton("Open")
         self.open_button.clicked.connect(self.open_file)
         form.addRow(self.open_button)
-        layout.addWidget(source)
+        self.top_tabs.addTab(source, "1. File")
 
         # ---------------------------------------------------- metadata and roles
-        meta = QGroupBox("2. Metadata and channels (edit a value to override it)")
+        meta = QWidget()
         meta_layout = QVBoxLayout(meta)
+        meta_layout.addWidget(QLabel("Edit a value to override it."))
         self.tubulin_combo = QComboBox()
         self.nucleus_combo = QComboBox()
         self.tubulin_combo.activated.connect(lambda _: self._role_chosen("tubulin"))
@@ -226,11 +270,39 @@ class AnalysisWidget(QWidget):
         self.problems_label = QLabel()
         self.problems_label.setWordWrap(True)
         meta_layout.addWidget(self.problems_label)
-        layout.addWidget(meta)
+        self.top_tabs.addTab(meta, "2. Metadata and channels")
 
         # ---------------------------------------------------- analysis
-        run = QGroupBox("3. Analyse")
+        run = QWidget()
         run_layout = QVBoxLayout(run)
+        defaults = AnalysisSettings()
+        self.min_length_spin = _length_spin(defaults.min_length_um, 0.1, 100.0)
+        self.min_length_spin.setToolTip("Shortest segment that is measured (SEG-03).")
+        self.min_total_spin = _length_spin(defaults.min_length_total_um, 0.0, 10000.0)
+        self.min_total_spin.setToolTip(
+            "Accepted length needed in the field for its widths to be evaluated (SEG-14)."
+        )
+        self.min_segments_spin = QSpinBox()
+        self.min_segments_spin.setRange(1, 10000)
+        self.min_segments_spin.setValue(defaults.min_segments)
+        self.min_segments_spin.setToolTip("Accepted segments needed in the field (SEG-14).")
+        self.include_curved_box = QCheckBox("Include curved microtubules")
+        self.include_curved_box.setToolTip(
+            "Measure segments however tightly they bend; widths are still measured across "
+            "the fitted centreline."
+        )
+        self.min_radius_spin = _length_spin(defaults.min_curvature_radius_um, 0.1, 1000.0)
+        self.min_radius_spin.setToolTip(
+            "Segments that bend more tightly than this radius are rejected as curved (SEG-04)."
+        )
+        self.include_curved_box.toggled.connect(lambda on: self.min_radius_spin.setEnabled(not on))
+        selection = QFormLayout()
+        selection.addRow("Minimum segment length", self.min_length_spin)
+        selection.addRow("Minimum total length", self.min_total_spin)
+        selection.addRow("Minimum segments", self.min_segments_spin)
+        selection.addRow(self.include_curved_box)
+        selection.addRow("Minimum bend radius", self.min_radius_spin)
+        run_layout.addLayout(selection)
         self.settings_edit = QLineEdit()
         self.settings_edit.setPlaceholderText("optional settings, e.g. min_snr=5 min_segments=8")
         run_layout.addWidget(self.settings_edit)
@@ -240,10 +312,11 @@ class AnalysisWidget(QWidget):
         self.progress.setRange(0, 1)
         self.progress.setTextVisible(False)
         run_layout.addLayout(row(self.analyze_button, self.progress))
-        layout.addWidget(run)
+        run_layout.addStretch()
+        self.top_tabs.addTab(run, "3. Analyse")
 
         # ---------------------------------------------------- results and review
-        results = QGroupBox("4. Results and review")
+        results = QWidget()
         results_layout = QVBoxLayout(results)
         self.summary_text = QPlainTextEdit()
         self.summary_text.setReadOnly(True)
@@ -257,6 +330,8 @@ class AnalysisWidget(QWidget):
         self.segment_table.horizontalHeader().setSectionResizeMode(
             5, QHeaderView.ResizeMode.Stretch
         )
+        # Click a column header to sort; click it again to reverse the order.
+        self.segment_table.setSortingEnabled(True)
         self.segment_table.itemSelectionChanged.connect(self._segment_selected)
         results_layout.addWidget(self.segment_table)
         self.detail_label = QLabel()
@@ -282,10 +357,10 @@ class AnalysisWidget(QWidget):
         self.undo_button = QPushButton("Undo review")
         self.undo_button.clicked.connect(self.undo_review)
         results_layout.addLayout(row(self.exclude_button, self.include_button, self.undo_button))
-        layout.addWidget(results)
+        self.bottom_tabs.addTab(results, "4. Results and review")
 
         # ---------------------------------------------------- outputs
-        outputs = QGroupBox("5. Record and report")
+        outputs = QWidget()
         out_form = QFormLayout(outputs)
         self.database_edit, database_layout = path_row(
             self,
@@ -310,10 +385,10 @@ class AnalysisWidget(QWidget):
         self.report_button = QPushButton("Write report")
         self.report_button.clicked.connect(self.write_report)
         out_form.addRow(row(self.html_box, self.pdf_box, self.xlsx_box, self.report_button))
-        layout.addWidget(outputs)
+        self.bottom_tabs.addTab(outputs, "5. Record and report")
 
         # ---------------------------------------------------- approval
-        approval = QGroupBox("6. Review and approval (QA-02)")
+        approval = QWidget()
         approval_form = QFormLayout(approval)
         self.report_combo = QComboBox()
         self.report_combo.setEditable(True)
@@ -330,13 +405,12 @@ class AnalysisWidget(QWidget):
         self.verify_button = QPushButton("Check signature")
         self.verify_button.clicked.connect(self.check_signature)
         approval_form.addRow(row(self.approve_button, self.reject_button, self.verify_button))
-        layout.addWidget(approval)
+        self.bottom_tabs.addTab(approval, "6. Review and approval")
 
         self.message_label = QLabel()
         self.message_label.setWordWrap(True)
         self.message_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addWidget(self.message_label)
-        layout.addStretch()
         self.runner = Runner(
             self.message_label,
             self.progress,
@@ -456,6 +530,8 @@ class AnalysisWidget(QWidget):
         self._fill_roles()
         self._fill_metadata()
         self._fill_results()
+        self._show_selection_settings()
+        self.top_tabs.setCurrentIndex(1)
         stack = self.session.stack
         self._say(f"Opened {stack.provenance.path.name}, series {self.session.source.series}.")
 
@@ -554,12 +630,49 @@ class AnalysisWidget(QWidget):
         except ValueError as exc:
             self._say(f"Settings: {exc}", error=True)
             return
-        self.session.settings = dict(t.split("=", 1) for t in text)
+        typed = dict(t.split("=", 1) for t in text)
+        self.session.settings = {**self.selection_settings(), **typed}
         if self.session.set_regions(self.layers.region_shapes()):
             self._say(f"Excluding {len(self.session.regions)} drawn region(s) (SEG-11).")
         self.runner.run(self.session.analyze, lambda _: self._analysed(), "Analysing")
 
+    def selection_settings(self) -> dict[str, str]:
+        """Return the selection settings of the Analyse tab that differ from the base.
+
+        The base is the profile's settings, or the defaults without a profile, so
+        that controls left alone do not override the profile. Settings typed in
+        the text box win over the controls.
+        """
+        base = self.session.base_settings()
+        radius = 0.0 if self.include_curved_box.isChecked() else self.min_radius_spin.value()
+        chosen: dict[str, float | int] = {
+            "min_length_um": self.min_length_spin.value(),
+            "min_length_total_um": self.min_total_spin.value(),
+            "min_segments": self.min_segments_spin.value(),
+            "min_curvature_radius_um": radius,
+        }
+        return {
+            key: f"{value:g}"
+            for key, value in chosen.items()
+            if not math.isclose(value, getattr(base, key))
+        }
+
+    def _show_selection_settings(self) -> None:
+        """Show the profile's (or default) selection settings when the profile changes."""
+        if self.session.profile_path == self._settings_profile:
+            return
+        self._settings_profile = self.session.profile_path
+        base = self.session.base_settings()
+        self.min_length_spin.setValue(base.min_length_um)
+        self.min_total_spin.setValue(base.min_length_total_um)
+        self.min_segments_spin.setValue(base.min_segments)
+        curved = base.min_curvature_radius_um == 0
+        self.include_curved_box.setChecked(curved)
+        if not curved:
+            self.min_radius_spin.setValue(base.min_curvature_radius_um)
+
     def _analysed(self) -> None:
+        self.bottom_tabs.setCurrentIndex(0)
         self._fill_results()
         result = self.session.done.result
         self._say(
@@ -571,15 +684,18 @@ class AnalysisWidget(QWidget):
         self.summary_text.setPlainText(self.session.summary_text())
         rows = self.session.segment_rows()
         self.segment_table.blockSignals(True)
+        # Filling a sorted table moves rows while they are filled: sort afterwards.
+        self.segment_table.setSortingEnabled(False)
         self.segment_table.setRowCount(len(rows))
         for number, values in enumerate(rows):
             for column, value in enumerate(values):
-                item = QTableWidgetItem(str(value))
+                item = _SortItem(str(value))
                 if column in (0, 2, 3, 4):
                     item.setTextAlignment(RIGHT)
                 if column == 1 and value != "accepted":
                     item.setForeground(MISSING)
                 self.segment_table.setItem(number, column, item)
+        self.segment_table.setSortingEnabled(True)
         self.segment_table.blockSignals(False)
         self.detail_label.clear()
         spec = self.session.segment_layer()
@@ -590,8 +706,9 @@ class AnalysisWidget(QWidget):
 
     def _clicked(self, layer: Any, event: Any) -> None:
         """Select the segment nearest a click on the segments layer (UI-01)."""
-        position = layer.world_to_data(event.position)
-        y, x = float(position[-2]), float(position[-1])
+        position = layer.world_to_data(event.position)  # pixels
+        y = float(position[-2]) * float(layer.scale[-2])
+        x = float(position[-1]) * float(layer.scale[-1])
         index = self.session.nearest_segment(y, x)
         if index is not None:
             self.select_segments([index])

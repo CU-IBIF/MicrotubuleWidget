@@ -20,7 +20,7 @@ import argparse
 import getpass
 import math
 from collections.abc import Collection, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, cast
 
@@ -29,6 +29,7 @@ from numpy.typing import NDArray
 
 from microtubulewidget.analysis import ACCEPTED, SegmentResult
 from microtubulewidget.review import Decision, review
+from microtubulewidget.settings import AnalysisSettings
 
 ROLE_COLOURS = {"tubulin": "green", "nucleus": "blue", "actin": "magenta"}
 REJECTED_COLOUR = "red"
@@ -73,13 +74,16 @@ class ImageLayer:
 
 @dataclass(frozen=True)
 class SegmentPaths:
-    """Centrelines as a napari shapes layer of paths, in µm ``(z, y, x)``."""
+    """Centrelines as a napari shapes layer of paths, in pixels ``(z, y, x)`` at ``scale``."""
 
     name: str
     paths: list[NDArray[np.float64]]
     colours: list[str]
     features: dict[str, list[Any]] = field(default_factory=dict)
     translate: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    """In µm, as the image layers' translate."""
+    scale: tuple[float, float, float] = (1.0, 1.0, 1.0)
+    """Voxel size ``(z, y, x)`` in µm."""
 
 
 def _contrast(data: NDArray[Any]) -> tuple[float, float]:
@@ -99,14 +103,38 @@ def segment_colour(segment: SegmentResult) -> str:
     return ACCEPTED_COLOUR if segment.status == ACCEPTED else REJECTED_COLOUR
 
 
+def _depth_um(segment: SegmentResult, step_um: NDArray[np.float64]) -> NDArray[np.float64]:
+    """Depth of the centreline at ``step_um`` along it, from the measured station centres."""
+    stations = [
+        (st.s_um, st.centre_um[0])
+        for st in segment.measurement.stations
+        if math.isfinite(st.s_um) and math.isfinite(st.centre_um[0])
+    ]
+    s = np.asarray(step_um, dtype=np.float64)
+    if stations:
+        known = np.asarray(sorted(stations), dtype=np.float64)
+        return np.interp(s, known[:, 0], known[:, 1])
+    focus = segment.measurement.focus_um
+    return np.full(len(s), focus if math.isfinite(focus) else 0.0)
+
+
 def segment_paths(
     segments: Sequence[SegmentResult],
     name: str,
     *,
+    scale: tuple[float, float, float] = (1.0, 1.0, 1.0),
     step_um: float = 0.1,
     colour_of: Any = segment_colour,
 ) -> SegmentPaths:
-    """Centrelines of segments, each at its focus depth."""
+    """Centrelines of segments, followed through the stack plane by plane.
+
+    A napari path is drawn only on the plane it lies in, so each centreline is cut
+    into one path per z plane, in pixels at ``scale``: on each plane, the part of
+    the centreline whose measured depth is within half the segment's axial width
+    (at least half a plane) of it. A segment is thus seen on every plane where the
+    microtubule is, and a tilted one moves across the field as you step through z.
+    """
+    dz, dy, dx = scale
     paths, colours = [], []
     features: dict[str, list[Any]] = {
         "segment": [],
@@ -118,15 +146,25 @@ def segment_paths(
         curve = segment.measurement.centreline
         s = np.linspace(0.0, curve.length_um, max(2, math.ceil(curve.length_um / step_um) + 1))
         yx = np.asarray(curve.position(s), dtype=np.float64).reshape(-1, 2)
-        z = segment.measurement.focus_um
-        z = 0.0 if not math.isfinite(z) else z
-        paths.append(np.column_stack([np.full(len(yx), z), yx]))
-        colours.append(colour_of(segment))
-        features["segment"].append(segment.index)
-        features["status"].append(segment.status)
-        features["lateral_nm"].append(segment.measurement.lateral_fwhm_nm)
-        features["axial_nm"].append(segment.measurement.axial_fwhm_nm)
-    return SegmentPaths(name, paths, colours, features)
+        z = _depth_um(segment, s) / dz
+        axial = segment.measurement.axial_fwhm_nm
+        reach = max(0.5, (axial / 2000.0) / dz if math.isfinite(axial) else 0.5)
+        pixels = np.column_stack([yx[:, 0] / dy, yx[:, 1] / dx])
+        for plane in range(math.ceil(z.min() - reach), math.floor(z.max() + reach) + 1):
+            inside = np.abs(z - plane) <= reach
+            # One path per run of consecutive points on this plane.
+            edges = np.flatnonzero(np.diff(np.concatenate(([0], inside.astype(int), [0]))))
+            for start, stop in zip(edges[::2], edges[1::2], strict=True):
+                if stop - start < 2:
+                    continue
+                run = pixels[start:stop]
+                paths.append(np.column_stack([np.full(len(run), float(plane)), run]))
+                colours.append(colour_of(segment))
+                features["segment"].append(segment.index)
+                features["status"].append(segment.status)
+                features["lateral_nm"].append(segment.measurement.lateral_fwhm_nm)
+                features["axial_nm"].append(axial)
+    return SegmentPaths(name, paths, colours, features, scale=scale)
 
 
 def _parser_args(command: str, *positional: str, options: Sequence[str]) -> argparse.Namespace:
@@ -236,6 +274,13 @@ class FieldSession:
             self.profile_path = Path(profile)
         self.compute_hash = compute_hash
         return self.reload()
+
+    def base_settings(self) -> AnalysisSettings:
+        """Return the analysis settings of the profile, or the defaults without one."""
+        from microtubulewidget.cli import _load_profiles
+
+        profile, _ = _load_profiles(None if self.profile_path is None else str(self.profile_path))
+        return AnalysisSettings() if profile is None else profile.settings
 
     def set_profile(self, profile: str | Path | None) -> None:
         """Use (or, with ``None``, stop using) a microtubule or instrument profile."""
@@ -452,7 +497,9 @@ class FieldSession:
         """Return the segments of the reviewed result, coloured by status."""
         if self.done is None:
             return None
-        return segment_paths(self.done.result.segments, f"{prefix}segments")
+        return segment_paths(
+            self.done.result.segments, f"{prefix}segments", scale=self.display_scale()
+        )
 
     def segment(self, index: int) -> SegmentResult:
         """Return a segment of the reviewed result."""
@@ -759,13 +806,12 @@ class PairSession:
             layer = segment_paths(
                 done.result.accepted,
                 f"{name} segments",
+                scale=side.display_scale(),
                 colour_of=lambda s, keep=keep, colour=colour: (
                     colour if s.index in keep else "gray"
                 ),
             )
-            paths.append(
-                SegmentPaths(layer.name, layer.paths, layer.colours, layer.features, translate)
-            )
+            paths.append(replace(layer, translate=translate))
         return images, paths
 
     def ratio_figure(self) -> bytes | None:

@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Changed
+- The analysis widget has two panels of tabs: 1–3 (file, metadata, analyse)
+  above and 4–6 (results, record, approval) below (UI-01).
+- The *Analyse* tab sets the minimum segment length, the minimum total length
+  and number of segments for an evaluated field, and the minimum bend radius,
+  with an option to include curved microtubules (SEG-03, SEG-04, SEG-14).
+- The segment table sorts by any column, ascending or descending, by value.
+- Segment centrelines follow the microtubule through the stack: each is drawn on
+  every z plane within half its axial width of its measured depth, at the
+  image's voxel size, instead of on the one or two planes nearest its focus.
+
 ### Fixes
 
 - napari 0.10: a task that failed in a widget also raised a `TypeError`
