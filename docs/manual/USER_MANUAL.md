@@ -213,6 +213,9 @@ signature* verifies an existing signature (section 12) [QA-02].
 
 ### 4.2 Modality comparison [UI-02]
 
+The widget has the same two panels of tabs as the analysis widget: tabs 1–3
+above, tabs 4–5 below.
+
 1. **Images of one field.** Give the reference (e.g. confocal) and enhanced
    (e.g. Airyscan) files, a profile, and *Open both*. Both are shown, the
    reference magenta and the enhanced image green.

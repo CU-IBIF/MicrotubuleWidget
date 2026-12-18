@@ -40,6 +40,14 @@ def test_comparison_widget(
     viewer = make_napari_viewer()
     widget = ComparisonWidget(viewer)
     viewer.window.add_dock_widget(widget)
+    tabs = [
+        [panel.tabText(i) for i in range(panel.count())]
+        for panel in (widget.top_tabs, widget.bottom_tabs)
+    ]
+    assert tabs == [
+        ["1. Images of one field", "2. Metadata", "3. Compare"],
+        ["4. Results", "5. Record and report"],
+    ]
     widget.open_files()
     assert "both images" in widget.message_label.text()
     widget.reference_edit.setText(str(pair_files["conf"]))
@@ -47,6 +55,7 @@ def test_comparison_widget(
     widget.profile_edit.setText(str(pair_files["mt"]))
     widget.open_files()
     _wait(qtbot, widget, lambda: widget.session.enhanced.stack is not None)
+    assert widget.top_tabs.currentIndex() == 1  # metadata next
     assert len(viewer.layers) == 2
     assert not widget.compare_button.isEnabled()
     assert "Not ready" in widget.problems_label.text()

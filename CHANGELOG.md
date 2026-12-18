@@ -4,7 +4,9 @@
 
 ### Changed
 - The analysis widget has two panels of tabs: 1–3 (file, metadata, analyse)
-  above and 4–6 (results, record, approval) below (UI-01).
+  above and 4–6 (results, record, approval) below (UI-01). The comparison
+  widget has the same panels: 1–3 (images, metadata, compare) above and 4–5
+  (results, record and report) below (UI-02).
 - The *Analyse* tab sets the minimum segment length, the minimum total length
   and number of segments for an evaluated field, and the minimum bend radius,
   with an option to include curved microtubules (SEG-03, SEG-04, SEG-14).
