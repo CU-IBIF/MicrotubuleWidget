@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -60,9 +61,15 @@ def test_field_session_review_record_report(session: FieldSession, tmp_path: Pat
     rejected = [s for s in done.result.segments if not s.accepted]
     paths = session.segment_layer()
     assert paths is not None
-    assert len(paths.paths) == len(done.result.segments)
+    # Every segment is drawn, as one path per z plane it is seen on (UI-01).
+    assert set(paths.features["segment"]) == {s.index for s in done.result.segments}
+    assert len(paths.paths) == len(paths.colours) == len(paths.features["segment"])
     assert set(paths.colours) == {ACCEPTED_COLOUR, REJECTED_COLOUR}
-    assert paths.paths[0].shape[1] == 3
+    assert paths.scale == session.display_scale()
+    for path in paths.paths:
+        assert path.shape[1] == 3
+        assert len(set(path[:, 0])) == 1  # each path lies in one plane
+        assert float(path[0, 0]).is_integer()
     # Clicking near a centreline finds its segment.
     target = accepted[0]
     y, x = np.asarray(target.measurement.centreline.position(np.array([0.5])))[0]
@@ -79,7 +86,14 @@ def test_field_session_review_record_report(session: FieldSession, tmp_path: Pat
     assert session.segment(target.index).status == EXCLUDED_BY_REVIEWER
     assert reviewed.result.counts()[EXCLUDED_BY_REVIEWER] == 1
     assert any("excluded by ab: crosses" in w for w in reviewed.result.warnings)
-    assert session.segment_layer().colours.count(REVIEWED_COLOUR) == 1  # type: ignore[union-attr]
+    layer = session.segment_layer()
+    assert layer is not None
+    reviewed = {
+        number
+        for number, colour in zip(layer.features["segment"], layer.colours, strict=True)
+        if colour == REVIEWED_COLOUR
+    }
+    assert len(reviewed) == 1
     row = next(r for r in session.segment_rows() if r[0] == target.index)
     assert row[1] == EXCLUDED_BY_REVIEWER
     assert "was accepted" in row[5]
@@ -240,3 +254,42 @@ def test_review_rules() -> None:
     # Deciding what the automatic result already says changes nothing.
     same = review(result, {accepted[0].index: Decision(True, "fine", "ab")})
     assert same.segments == result.segments
+
+
+@pytest.mark.req("UI-01")
+def test_segment_paths_follow_the_microtubule_through_z() -> None:
+    from types import SimpleNamespace
+
+    from microtubulewidget.napari.session import segment_paths
+
+    class Line:
+        length_um = 4.0
+
+        def position(self, s: Any) -> Any:
+            s = np.asarray(s, dtype=float)
+            return np.column_stack([np.full_like(s, 1.0), s])
+
+    # Rises 1 µm over its 4 µm length; axial FWHM 0.4 µm; planes 0.1 µm apart.
+    stations = [SimpleNamespace(s_um=s, centre_um=(1.0 + s / 4.0, 1.0, s)) for s in (0.0, 4.0)]
+    segment = SimpleNamespace(
+        index=7,
+        status="accepted",
+        review="",
+        measurement=SimpleNamespace(
+            centreline=Line(),
+            stations=stations,
+            focus_um=1.5,
+            lateral_fwhm_nm=250.0,
+            axial_fwhm_nm=400.0,
+        ),
+    )
+    spec = segment_paths([segment], "segments", scale=(0.1, 0.05, 0.05))  # type: ignore[list-item]
+    planes = sorted(int(p[0, 0]) for p in spec.paths)
+    # Seen to about half its axial width (2 planes) beyond its start (plane 10) and
+    # end (plane 20); the outermost planes touch a single point and draw nothing.
+    assert planes == list(range(9, 22))
+    assert set(spec.features["segment"]) == {7}
+    # Low planes show the start of the segment, high planes its end (x in pixels).
+    low = next(p for p in spec.paths if p[0, 0] == 9)
+    high = next(p for p in spec.paths if p[0, 0] == 21)
+    assert low[:, 2].max() < 20 < high[:, 2].min()

@@ -20,15 +20,16 @@ from qtpy.QtWidgets import (
     QCheckBox,
     QComboBox,
     QFormLayout,
-    QGroupBox,
     QHeaderView,
     QLabel,
     QLineEdit,
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
+    QSplitter,
     QTableWidget,
     QTableWidgetItem,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -65,7 +66,16 @@ class ComparisonWidget(QWidget):
         self._filling = False
 
         layout = QVBoxLayout(self)
-        files = QGroupBox("1. Images of one field")
+        # Two panels, as in the analysis widget: setting up (1–3) above, results (4–5) below.
+        self.top_tabs = QTabWidget()
+        self.bottom_tabs = QTabWidget()
+        splitter = QSplitter(Qt.Orientation.Vertical)
+        splitter.addWidget(self.top_tabs)
+        splitter.addWidget(self.bottom_tabs)
+        splitter.setChildrenCollapsible(False)
+        layout.addWidget(splitter, stretch=1)
+
+        files = QWidget()
         form = QFormLayout(files)
         self.reference_edit, reference_layout = path_row(
             self,
@@ -91,10 +101,11 @@ class ComparisonWidget(QWidget):
         self.open_button = QPushButton("Open both")
         self.open_button.clicked.connect(self.open_files)
         form.addRow(self.open_button)
-        layout.addWidget(files)
+        self.top_tabs.addTab(files, "1. Images of one field")
 
-        meta = QGroupBox("2. Metadata (edit a value to override it)")
+        meta = QWidget()
         meta_layout = QVBoxLayout(meta)
+        meta_layout.addWidget(QLabel("Edit a value to override it."))
         self.side_combo = QComboBox()
         for side in SIDES:
             self.side_combo.addItem(side, side)
@@ -111,9 +122,9 @@ class ComparisonWidget(QWidget):
         self.problems_label = QLabel()
         self.problems_label.setWordWrap(True)
         meta_layout.addWidget(self.problems_label)
-        layout.addWidget(meta)
+        self.top_tabs.addTab(meta, "2. Metadata")
 
-        run = QGroupBox("3. Compare")
+        run = QWidget()
         run_form = QFormLayout(run)
         self.rule_combo = QComboBox()
         run_form.addRow("Pair rule", self.rule_combo)
@@ -128,9 +139,9 @@ class ComparisonWidget(QWidget):
         self.progress.setRange(0, 1)
         self.progress.setTextVisible(False)
         run_form.addRow(row(self.compare_button, self.progress))
-        layout.addWidget(run)
+        self.top_tabs.addTab(run, "3. Compare")
 
-        results = QGroupBox("4. Results")
+        results = QWidget()
         results_layout = QVBoxLayout(results)
         self.side_by_side = QCheckBox("side by side (otherwise overlaid)")
         self.side_by_side.toggled.connect(lambda _: self._show_layers())
@@ -142,9 +153,10 @@ class ComparisonWidget(QWidget):
         self.ratio_label = QLabel()
         self.ratio_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         results_layout.addWidget(self.ratio_label)
-        layout.addWidget(results)
+        results_layout.addStretch()
+        self.bottom_tabs.addTab(results, "4. Results")
 
-        outputs = QGroupBox("5. Record and report")
+        outputs = QWidget()
         out_form = QFormLayout(outputs)
         self.database_edit, database_layout = path_row(
             self,
@@ -171,13 +183,12 @@ class ComparisonWidget(QWidget):
         self.report_button = QPushButton("Write report")
         self.report_button.clicked.connect(self.write_report)
         out_form.addRow(row(self.html_box, self.pdf_box, self.xlsx_box, self.report_button))
-        layout.addWidget(outputs)
+        self.bottom_tabs.addTab(outputs, "5. Record and report")
 
         self.message_label = QLabel()
         self.message_label.setWordWrap(True)
         self.message_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addWidget(self.message_label)
-        layout.addStretch()
         self.runner = Runner(
             self.message_label,
             self.progress,
@@ -220,6 +231,7 @@ class ComparisonWidget(QWidget):
         self.runner.run(work, lambda _: self._opened(), "Opening")
 
     def _opened(self) -> None:
+        self.top_tabs.setCurrentIndex(1)
         images = []
         for name, side in self.session.sides().items():
             images += [
@@ -315,6 +327,7 @@ class ComparisonWidget(QWidget):
         self.runner.run(self.session.compare, lambda _: self._compared(), "Comparing")
 
     def _compared(self) -> None:
+        self.bottom_tabs.setCurrentIndex(0)
         self.summary_text.setPlainText(self.session.summary_text())
         figure = self.session.ratio_figure()
         if figure is None:

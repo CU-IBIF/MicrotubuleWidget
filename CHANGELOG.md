@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+### Changed
+- The analysis widget has two panels of tabs: 1–3 (file, metadata, analyse)
+  above and 4–6 (results, record, approval) below (UI-01). The comparison
+  widget has the same panels: 1–3 (images, metadata, compare) above and 4–5
+  (results, record and report) below (UI-02).
+- The *Analyse* tab sets the minimum segment length, the minimum total length
+  and number of segments for an evaluated field, and the minimum bend radius,
+  with an option to include curved microtubules (SEG-03, SEG-04, SEG-14).
+- The segment table sorts by any column, ascending or descending, by value.
+- Segment centrelines follow the microtubule through the stack: each is drawn on
+  every z plane within half its axial width of its measured depth, at the
+  image's voxel size, instead of on the one or two planes nearest its focus.
+
+### Fixes
+
+- napari 0.10: a task that failed in a widget also raised a `TypeError`
+  (`create_worker.<locals>.<lambda>() takes 2 positional arguments but 3 were
+  given`) that hid the real error; widgets now start their workers without
+  `create_worker`, and the error is shown once.
+- Raw Airyscan CZI files (with an H, phase, axis) still cannot be read; the
+  error now says so and to open the file that ZEN's Airyscan Processing
+  writes (IMP-01).
+
 ### M6 (documentation, release, validation)
 
 - `microtubulewidget.api`: `analyze_file` and `analyze_pair` analyse files in

@@ -458,19 +458,24 @@ def _load_profiles(path: str | None) -> tuple[MicrotubuleProfile | None, Any]:
 
 
 def _read(path: str, series: int, args: argparse.Namespace, instrument: Any) -> Any:
-    from psfwidget.io import parse_assignments, read_stack
+    from psfwidget.io import UnsupportedFileError, parse_assignments, read_stack
+
+    from microtubulewidget.acquisition import explain_read_error
 
     overrides = parse_assignments(args.assignments) if args.assignments else None
-    return read_stack(
-        path,
-        series=series,
-        timepoint=args.timepoint,
-        tile=args.tile,
-        profile=instrument,
-        objective_id=args.objective,
-        overrides=overrides,
-        compute_hash=not args.no_hash,
-    )
+    try:
+        return read_stack(
+            path,
+            series=series,
+            timepoint=args.timepoint,
+            tile=args.tile,
+            profile=instrument,
+            objective_id=args.objective,
+            overrides=overrides,
+            compute_hash=not args.no_hash,
+        )
+    except UnsupportedFileError as exc:
+        raise UnsupportedFileError(explain_read_error(str(exc))) from exc
 
 
 def _with_sample(stack: Any, profile: MicrotubuleProfile | None) -> Any:

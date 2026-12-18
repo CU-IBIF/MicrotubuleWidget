@@ -65,11 +65,14 @@ def read(path: Any, series: int = 0) -> list[LayerData]:
 
 def layers(path: Any, series: int = 0) -> list[LayerData]:
     """Return the channels of ``path`` as napari image layer data."""
-    from psfwidget.io import read_stack
+    from psfwidget.io import UnsupportedFileError, read_stack
 
-    from microtubulewidget.acquisition import ChannelRoleError, assign_roles
+    from microtubulewidget.acquisition import ChannelRoleError, assign_roles, explain_read_error
 
-    stack = read_stack(path, series=series, compute_hash=False)
+    try:
+        stack = read_stack(path, series=series, compute_hash=False)
+    except UnsupportedFileError as exc:
+        raise UnsupportedFileError(explain_read_error(str(exc))) from exc
     try:
         roles = assign_roles(stack.metadata)
         role_of = {

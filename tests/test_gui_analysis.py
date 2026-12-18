@@ -179,3 +179,83 @@ def test_series_choice(make_napari_viewer: Any, tmp_path: Path) -> None:
     widget.change_series()
     assert not widget.select_file(tmp_path / "missing.tif")
     assert "Cannot read" in widget.message_label.text()
+
+
+@pytest.mark.req("UI-05")
+def test_failed_work_is_reported_once(make_napari_viewer: Any, qtbot: Any) -> None:
+    """A task that fails shows its error, and nothing else raises (napari 0.10 bug)."""
+    viewer = make_napari_viewer()
+    widget = AnalysisWidget(viewer)
+    viewer.window.add_dock_widget(widget)
+
+    def fails() -> None:
+        raise ValueError("unsupported image axes ['H'] with sizes {'H': 4}")
+
+    widget.runner.run(fails, lambda _: None, "Opening")
+    _wait(qtbot, widget, lambda: "Opening failed" in widget.message_label.text())
+    assert "axes ['H']" in widget.message_label.text()
+    qtbot.wait(100)  # pytest-qt fails the test if a slot raised meanwhile
+
+
+@pytest.mark.req("UI-01", "SEG-03", "SEG-04", "SEG-14")
+def test_analysis_tabs_and_selection_controls(
+    make_napari_viewer: Any,
+    cells: dict[str, Path],  # noqa: F811
+) -> None:
+    viewer = make_napari_viewer()
+    widget = AnalysisWidget(viewer)
+    top = [widget.top_tabs.tabText(i) for i in range(widget.top_tabs.count())]
+    bottom = [widget.bottom_tabs.tabText(i) for i in range(widget.bottom_tabs.count())]
+    assert top == ["1. File", "2. Metadata and channels", "3. Analyse"]
+    assert bottom == ["4. Results and review", "5. Record and report", "6. Review and approval"]
+
+    # Controls left at the defaults change nothing.
+    assert widget.selection_settings() == {}
+    widget.min_length_spin.setValue(3.0)
+    widget.min_total_spin.setValue(5.0)
+    widget.min_segments_spin.setValue(4)
+    assert widget.selection_settings() == {
+        "min_length_um": "3",
+        "min_length_total_um": "5",
+        "min_segments": "4",
+    }
+    widget.include_curved_box.setChecked(True)
+    assert not widget.min_radius_spin.isEnabled()
+    assert widget.selection_settings()["min_curvature_radius_um"] == "0"
+
+    # A profile's settings are shown when it is opened, and are the base.
+    widget.session.profile_path = cells["mt"]
+    widget._show_selection_settings()
+    base = widget.session.base_settings()
+    assert widget.min_length_spin.value() == pytest.approx(base.min_length_um)
+    assert widget.min_total_spin.value() == pytest.approx(base.min_length_total_um)
+    assert widget.selection_settings() == {}
+
+
+@pytest.mark.req("UI-01")
+def test_segment_table_sorts_by_value(make_napari_viewer: Any) -> None:
+    from qtpy.QtCore import Qt
+
+    from microtubulewidget.napari.analysis_widget import _SortItem
+
+    widget = AnalysisWidget(make_napari_viewer())
+    table = widget.segment_table
+    assert table.isSortingEnabled()
+    rows = [("2", "accepted", "250"), ("10", "short", "–"), ("1", "accepted", "95")]
+    table.setSortingEnabled(False)  # as when the widget fills it
+    table.setRowCount(len(rows))
+    for number, values in enumerate(rows):
+        for c, value in enumerate(values):
+            table.setItem(number, c, _SortItem(value))
+
+    def column(c: int) -> list[str]:
+        return [table.item(r, c).text() for r in range(table.rowCount())]
+
+    table.sortItems(0, Qt.SortOrder.AscendingOrder)
+    assert column(0) == ["1", "2", "10"]  # by value, not "1", "10", "2"
+    table.sortItems(0, Qt.SortOrder.DescendingOrder)
+    assert column(0) == ["10", "2", "1"]
+    table.sortItems(2, Qt.SortOrder.AscendingOrder)
+    assert column(2) == ["95", "250", "–"]  # missing values last
+    table.selectRow(0)
+    assert widget.selected_segments() == [1]  # selection follows the sorted rows

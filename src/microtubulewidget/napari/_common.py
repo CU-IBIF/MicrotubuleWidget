@@ -123,11 +123,14 @@ class Runner:
 
     def run(self, work: Callable[[], Any], done: Callable[[Any], None], what: str) -> None:
         """Run ``work`` in a worker thread so the viewer stays responsive (UI-05)."""
-        from napari.qt.threading import create_worker
+        from napari.qt.threading import FunctionWorker
 
         self.busy(True)
         self.say(f"{what}…")
-        worker = create_worker(work, _start_thread=False)
+        # Not create_worker: with a viewer open, napari 0.10's create_worker connects a
+        # status callback to ``errored`` that takes the wrong number of arguments, so a
+        # failed task also raises a TypeError that hides the real error.
+        worker = FunctionWorker(work)
 
         def finish(value: Any) -> None:
             try:

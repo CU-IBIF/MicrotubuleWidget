@@ -132,7 +132,10 @@ layers alone [DEF-01].
 
 ### 4.1 Microtubule analysis [UI-01]
 
-The widget is a column of numbered boxes, used from top to bottom.
+The widget has two panels of numbered tabs, used in order: the top panel
+sets up the analysis (1–3), the bottom panel shows and records the result
+(4–6). Drag the bar between the panels to resize them. After *Open* the top
+panel moves to tab 2, and after *Analyse* the bottom panel shows tab 4.
 
 **1. File.** Type or *Browse…* for the image file and, optionally, a
 microtubule (or instrument) **profile**, the **raw file** of processed SR data
@@ -153,10 +156,26 @@ column says whether a value came from the file, the profile, or you [IMP-05,
 IMP-06]. Clear a cell to remove the override. The line below the table lists
 what is still missing; *Analyse* is enabled once nothing is.
 
-**3. Analyse.** Optional settings are typed as `name=value` pairs (for example
-`min_snr=5 min_segments=8`), with the names of the profile's `[analysis]`
-table (section 5), as for `--setting`; an unknown name is refused. The
-profile gives the rest. To leave out an area, such as a cell edge or debris, draw rectangles or
+**3. Analyse.** The selection controls show the profile's values (or the
+defaults without one) and change them for this analysis:
+
+- *Minimum segment length*: shorter segments are rejected as `short`
+  (`min_length_um`) [SEG-03].
+- *Minimum total length* and *Minimum segments*: the accepted length and
+  number of segments the field needs for its widths to be evaluated
+  (`min_length_total_um`, default 20 µm; `min_segments`, default 15)
+  [SEG-14]. Lower them for sparse fields; the report records the values used.
+- *Include curved microtubules*: measure segments however tightly they bend
+  (`min_curvature_radius_um = 0`). Otherwise segments that bend more tightly
+  than *Minimum bend radius* are rejected as `curved` [SEG-04]. Widths are
+  always measured across the fitted centreline, but along a tight bend the
+  profiles of neighbouring stations overlap, so check curved segments in the
+  detail figure.
+
+Other settings are typed as `name=value` pairs (for example
+`min_snr=5 max_tilt_deg=15`), with the names of the profile's `[analysis]`
+table (section 5), as for `--setting`; an unknown name is refused, and a
+typed value wins over the controls. The profile gives the rest. To leave out an area, such as a cell edge or debris, draw rectangles or
 polygons on the `exclusion regions` layer first: a region applies to every
 plane, its stations are not measured, and it is recorded with the inputs of
 the result [SEG-11]. Click *Analyse*.
@@ -164,9 +183,13 @@ the result [SEG-11]. Click *Analyse*.
 **4. Results and review.** The summary gives the field status, the counts of
 segments by reason (section 7.2), the lateral and axial field widths (mean
 with 95% CI, median, IQR), the corrected width, the expected width, the spec
-checks, and any warnings. The `segments` layer draws every centreline in 3D:
+checks, and any warnings. The `segments` layer draws every centreline:
 accepted green, rejected red, reviewed by hand orange; hover to see a
-segment's number, status, and width. The table lists the segments. Click a
+segment's number, status, and width. Each centreline follows the measured
+depth of the microtubule: it is drawn on every z plane within half the
+segment's axial width of it, so it is seen wherever the microtubule is, and a
+tilted one moves across the field as you step through z. The table lists the
+segments; click a column header to sort by it, and again to reverse the order. Click a
 segment in the viewer or select rows in the table to see its detail figure:
 the aligned cross-section with its fit, and the widths along the segment.
 *3D view* switches napari to 3D.
@@ -189,6 +212,9 @@ signature and an optional comment, and press *Approve* or *Reject*; *Check
 signature* verifies an existing signature (section 12) [QA-02].
 
 ### 4.2 Modality comparison [UI-02]
+
+The widget has the same two panels of tabs as the analysis widget: tabs 1–3
+above, tabs 4–5 below.
 
 1. **Images of one field.** Give the reference (e.g. confocal) and enhanced
    (e.g. Airyscan) files, a profile, and *Open both*. Both are shown, the
@@ -483,7 +509,8 @@ real widths are usually 10–30% larger. See the table in [METHOD §3](../METHOD
 ### 7.6 Status
 
 PASS, WARNING, FAIL, or NOT EVALUATED, as in PSFWidget. NOT EVALUATED means
-too few accepted segments (default fewer than 15 or under 20 µm in total), or
+too few accepted segments (default fewer than 15 or under 20 µm in total;
+both can be set in the *Analyse* tab), or
 no spec limits and no control limits yet.
 
 ## 8. Comparing modalities and instruments
