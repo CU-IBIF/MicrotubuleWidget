@@ -76,7 +76,7 @@ pillow==13.0.0
     #   matplotlib
     #   reportlab
     #   scikit-image
-psfwidget @ git+https://github.com/CU-IBIF/PSFWidget.git@44e36899726657ffb77e0c8083179884e509d4ca
+psfwidget @ git+https://github.com/CU-IBIF/PSFWidget.git@9c0f285eb97198ddd4e79c3c6397825361b3ff30
     # via microtubulewidget (pyproject.toml)
 pydantic==2.14.4
     # via

@@ -111,6 +111,16 @@ def _by_emission(channels: tuple[ChannelMetadata, ...], band: tuple[float, float
     ]
 
 
+def tubulin_candidates(metadata: AcquisitionMetadata) -> list[int]:
+    """Return the channels that look like tubulin: by emission, else by name (IMP-03).
+
+    An Airyscan file with confocal and Airyscan-processed channels has two.
+    """
+    return _by_emission(metadata.channels, TUBULIN_BAND_NM) or _by_name(
+        metadata.channels, "tubulin"
+    )
+
+
 def _by_name(channels: tuple[ChannelMetadata, ...], role: str) -> list[int]:
     hints = _NAME_HINTS[role]
     found = []
@@ -231,20 +241,6 @@ def apply_role_emission(
 
 
 _CHANNEL_PROBLEM = re.compile(r"for channel (\d+)\b")
-
-PHASE_AXIS_HINT = (
-    "This looks like a raw (unprocessed) acquisition: the CZI H (phase) axis holds the "
-    "raw data that ZEN's Airyscan Processing combines into an image. Process it in ZEN "
-    "and open the processed file; raw files with an H axis cannot be read yet, also not "
-    "as the raw file of the saturation check (IMP-07)."
-)
-
-
-def explain_read_error(message: str) -> str:
-    """Add what to do to a file-reading error, where the cause is known (IMP-01)."""
-    if "unsupported image axes" in message and "'H'" in message:
-        return f"{message}. {PHASE_AXIS_HINT}"
-    return message
 
 
 def analysis_problems(problems: list[str], channel: int) -> list[str]:
@@ -410,7 +406,6 @@ def metadata_summary(metadata: AcquisitionMetadata) -> Mapping[str, Any]:
 
 
 __all__ = [
-    "PHASE_AXIS_HINT",
     "TUBULIN_BAND_NM",
     "ChannelRoleError",
     "ChannelRoles",
@@ -419,9 +414,9 @@ __all__ = [
     "analysis_problems",
     "apply_role_emission",
     "assign_roles",
-    "explain_read_error",
     "metadata_summary",
     "processing_state",
     "raw_saturated_voxels",
     "saturation_note",
+    "tubulin_candidates",
 ]

@@ -19,7 +19,7 @@ from microtubulewidget.napari.session import (
 )
 from microtubulewidget.review import Decision, ReviewError, review
 from microtubulewidget.tracking.store import ResultsStore, TrackingError
-from test_cli import PAIR_METADATA, cells, pair_files  # noqa: F401 - fixtures
+from test_cli import PAIR_METADATA, cells, one_file_pair, pair_files  # noqa: F401 - fixtures
 
 CELL_SETS = {
     "numerical_aperture": "1.4",
@@ -293,3 +293,23 @@ def test_segment_paths_follow_the_microtubule_through_z() -> None:
     low = next(p for p in spec.paths if p[0, 0] == 9)
     high = next(p for p in spec.paths if p[0, 0] == 21)
     assert low[:, 2].max() < 20 < high[:, 2].min()
+
+
+@pytest.mark.req("CMP-01", "IMP-03")
+def test_one_file_pair_splits_its_two_tubulin_channels(
+    one_file_pair: Path,  # noqa: F811
+) -> None:
+    from microtubulewidget.napari.session import PairSession
+
+    session = PairSession()
+    for side in session.sides().values():
+        side.compute_hash = False
+        side.source.assignments.update(
+            {"channel.0.emission_nm": "515", "channel.1.emission_nm": "515"}
+        )
+        side.open(one_file_pair)
+    assert session.one_file()
+    assert session.split_tubulin() == (0, 1)  # confocal first, Airyscan second
+    assert session.reference.source.tubulin == 0
+    assert session.enhanced.source.tubulin == 1
+    assert session.split_tubulin() is None  # chosen already

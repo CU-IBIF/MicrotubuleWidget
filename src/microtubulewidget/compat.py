@@ -15,7 +15,7 @@ from importlib import metadata
 from packaging.specifiers import SpecifierSet
 from packaging.version import InvalidVersion, Version
 
-PSFWIDGET_SUPPORTED = SpecifierSet(">=0.0.1.dev72,<0.2", prereleases=True)
+PSFWIDGET_SUPPORTED = SpecifierSet(">=0.0.1.dev75,<0.2", prereleases=True)
 """PSFWidget versions this release is tested with.
 
 The lower bound is the commit pinned in ``pyproject.toml`` (PSFWidget has no
