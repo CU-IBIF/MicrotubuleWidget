@@ -15,7 +15,8 @@ def gaussian(
     x: np.ndarray, a: float, c: float, fwhm: float, b: float, m: float = 0.0
 ) -> np.ndarray:
     s = fwhm / FWHM_PER_SIGMA
-    return a * np.exp(-0.5 * ((x - c) / s) ** 2) + b + m * (x - x.mean())
+    y = a * np.exp(-0.5 * ((x - c) / s) ** 2) + b + m * (x - x.mean())
+    return np.asarray(y, dtype=float)
 
 
 @pytest.mark.req("MET-01", "MET-02", "MET-06")
