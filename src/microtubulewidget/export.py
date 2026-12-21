@@ -64,6 +64,7 @@ SEGMENT_COLUMNS = (
     "saturated",
     "centre_y_um",
     "centre_x_um",
+    "manual",
 )
 STATION_COLUMNS = (
     "segment",
@@ -167,6 +168,7 @@ def segment_rows(result: FieldResult) -> list[tuple[Any, ...]]:
                 m.saturated,
                 float(middle[0]),
                 float(middle[1]),
+                segment.manual,
             )
         )
     return rows

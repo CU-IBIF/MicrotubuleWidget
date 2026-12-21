@@ -206,8 +206,8 @@ def test_analysis_tabs_and_selection_controls(
     widget = AnalysisWidget(viewer)
     top = [widget.top_tabs.tabText(i) for i in range(widget.top_tabs.count())]
     bottom = [widget.bottom_tabs.tabText(i) for i in range(widget.bottom_tabs.count())]
-    assert top == ["1. File", "2. Metadata and channels", "3. Analyse"]
-    assert bottom == ["4. Results and review", "5. Record and report", "6. Review and approval"]
+    assert top == ["1. File", "2. Metadata and channels", "3. Segmentation", "4. Analyse"]
+    assert bottom == ["5. Results and review", "6. Record and report", "7. Review and approval"]
 
     # Controls left at the defaults change nothing.
     assert widget.selection_settings() == {}
@@ -215,13 +215,13 @@ def test_analysis_tabs_and_selection_controls(
     widget.min_total_spin.setValue(5.0)
     widget.min_segments_spin.setValue(4)
     assert widget.selection_settings() == {
-        "min_length_um": "3",
-        "min_length_total_um": "5",
+        "min_length_um": "3.0",
+        "min_length_total_um": "5.0",
         "min_segments": "4",
     }
     widget.include_curved_box.setChecked(True)
     assert not widget.min_radius_spin.isEnabled()
-    assert widget.selection_settings()["min_curvature_radius_um"] == "0"
+    assert widget.selection_settings()["min_curvature_radius_um"] == "0.0"
 
     # A profile's settings are shown when it is opened, and are the base.
     widget.session.profile_path = cells["mt"]
@@ -259,3 +259,96 @@ def test_segment_table_sorts_by_value(make_napari_viewer: Any) -> None:
     assert column(2) == ["95", "250", "–"]  # missing values last
     table.selectRow(0)
     assert widget.selected_segments() == [1]  # selection follows the sorted rows
+
+
+@pytest.mark.req("UI-01", "UI-05", "SEG-15", "SEG-16", "SEG-17")
+def test_segmentation_tab(
+    make_napari_viewer: Any,
+    qtbot: Any,
+    cells: dict[str, Path],  # noqa: F811
+    tmp_path: Path,
+) -> None:
+    from microtubulewidget.napari.analysis_widget import MANUAL_NAME, PREVIEW_MASK_NAME
+    from microtubulewidget.segment.detectors import DETECTORS
+    from microtubulewidget.settings import load_settings
+
+    viewer = make_napari_viewer()
+    widget = AnalysisWidget(viewer)
+    assert not widget.preview_button.isEnabled()
+    widget.profile_edit.setText(str(cells["mt"]))
+    widget.path_edit.setText(str(cells["cells"]))
+    widget.open_file()
+    _wait(qtbot, widget, lambda: widget.session.stack is not None)
+    for key, value in CELL_SETS.items():
+        _set(widget, key, value)
+    assert widget.preview_button.isEnabled()
+
+    # Segmentation controls are settings; the oriented filter's length only applies to it.
+    assert not widget.elongation_spin.isEnabled()
+    widget.detector_combo.setCurrentIndex(widget.detector_combo.findData("oriented"))
+    assert widget.elongation_spin.isEnabled()
+    widget.hysteresis_box.setChecked(True)
+    widget.threshold_spin.setValue(3.0)
+    changes = widget.selection_settings()
+    assert changes["line_detector"] == "oriented"
+    assert changes["threshold_k"] == "3.0"
+    assert changes["hysteresis_k"] == "2.0"
+    widget.hysteresis_spin.setValue(3.5)  # must be below the threshold
+    widget.preview_segmentation()
+    assert "hysteresis_k must be below threshold_k" in widget.message_label.text()
+    widget.hysteresis_spin.setValue(2.0)
+
+    widget.preview_segmentation()
+    _wait(qtbot, widget, lambda: widget.preview is not None)
+    assert "candidate segments" in widget.preview_label.text()
+    assert widget.preview.detector == "oriented"
+    assert PREVIEW_MASK_NAME in [layer.name for layer in viewer.layers]
+
+    widget.compare_detectors()
+    _wait(qtbot, widget, lambda: widget.compare_table.rowCount() == len(DETECTORS))
+    assert "finds the most segment length" in widget.message_label.text()
+    lengths = [float(widget.compare_table.item(r, 2).text()) for r in range(len(DETECTORS))]
+    assert lengths == sorted(lengths, reverse=True)
+    widget.compare_table.selectRow(len(DETECTORS) - 1)
+    chosen = widget.compare_table.item(len(DETECTORS) - 1, 0).text()
+    widget.use_detector()
+    assert widget.detector_combo.currentData() == chosen
+
+    # Save, change, load: the controls come back.
+    saved = tmp_path / "mt-settings.toml"
+    widget.save_settings(str(saved))
+    assert load_settings(saved).line_detector == chosen
+    widget.detector_combo.setCurrentIndex(widget.detector_combo.findData("hessian"))
+    widget.threshold_spin.setValue(6.0)
+    widget.load_settings(str(saved))
+    assert widget.detector_combo.currentData() == chosen
+    assert widget.threshold_spin.value() == pytest.approx(3.0)
+    assert widget.selection_settings() == {}  # the file is now the base
+    assert "mt-settings.toml" in widget.settings_file_label.text()
+    widget.load_settings(str(tmp_path / "missing.toml"))
+    assert "Settings" in widget.message_label.text()
+
+    # A microtubule drawn by hand is measured, marked, and warned of.
+    widget.draw_manual()
+    layer = next(layer for layer in viewer.layers if layer.name == MANUAL_NAME)
+    layer.add_paths([np.array([[10.0, 10.0, 10.0], [10.0, 10.0, 80.0]])])
+    widget.analyze()
+    _wait(qtbot, widget, lambda: widget.session.done is not None)
+    result = widget.session.done.result
+    assert widget.session.settings_file == saved
+    assert result.settings.line_detector == chosen
+    assert sum(s.manual for s in result.segments) == 1
+    assert "drawn by hand" in widget.summary_text.toPlainText()
+    rows = widget.session.segment_rows()
+    assert any(row[5] == "drawn by hand" for row in rows)
+
+    # The montage of the segments, as image files only.
+    widget.report_edit.setText(str(tmp_path / "reports"))
+    widget.html_box.setChecked(False)
+    widget.pdf_box.setChecked(False)
+    widget.montage_png_box.setChecked(True)
+    widget.montage_tif_box.setChecked(True)
+    widget.write_report()
+    _wait(qtbot, widget, lambda: "Wrote" in widget.message_label.text())
+    assert len(list((tmp_path / "reports").glob("*_montage.png"))) == 1
+    assert len(list((tmp_path / "reports").glob("*_montage.tif"))) == 1

@@ -117,11 +117,21 @@ checks the confocal row.
    (0.3–0.9 µm) merges filaments a few hundred nm apart in z into one ridge
    in 3D just as in projection; a 2D graph is faster and simpler to verify.
    The 3D information enters through the per-station focus and axial fits.
-3. **Ridge filter.** A 2D Hessian line filter (largest negative eigenvalue,
-   scale-normalised) at 0.75 and 1.0 × the expected lateral σ; small scales
-   keep parallel filaments one width apart separate.
+3. **Ridge filter.** By default a 2D Hessian line filter (largest negative
+   eigenvalue, scale-normalised) at 0.75 and 1.0 × the expected lateral σ;
+   small scales keep parallel filaments one width apart separate. Other line
+   detectors can be chosen (`line_detector`, SEG-15): Frangi vesselness, the
+   Sato and Meijering filters (scikit-image), a bank of 12 oriented filters
+   (second derivative of a Gaussian across, a Gaussian `line_elongation` × σ
+   long along, zero-mean), and a smoothed white top-hat (opening by a disc of
+   one expected width). The threshold below is relative to each response's
+   own robust spread, so `threshold_k` means the same for all of them. Dim
+   filaments are the usual loss; the segmentation test (manual §4.1) previews
+   the candidate segments of each detector on the field before analysis.
 4. **Mask and skeleton.** Threshold at median + 4 × robust SD of the ridge
-   response (user-adjustable or absolute), keeping only pixels that reach a
+   response (user-adjustable or absolute; with `hysteresis_k`, pixels above
+   median + `hysteresis_k` × SD that connect to pixels above the threshold
+   also join), keeping only pixels that reach a
    quarter of the local ridge maximum within one width (so a bright filament
    does not swallow its dim neighbour); saturated pixels are added to the
    mask so saturated filaments are found and rejected for that reason; small
@@ -132,6 +142,11 @@ checks the confocal row.
    Junction zones (radius 2 × expected width) are removed from segments; the
    zone pixels are labelled with the branch they lie on, so the isolation
    test sees a crossing filament but not the segment's own line.
+   Centrelines drawn by hand (SEG-16) are added here as segments of their
+   own, rasterised along the drawn path; a found segment with more than half
+   its pixels within one expected width of a drawn path is dropped, so no
+   filament is measured twice. Drawn segments go through the same steps and
+   selection, are marked, and the result always carries a warning.
 6. **Centrelines.** A smoothing spline through each segment's pixels. Because
    the skeleton steps, its tangent can be off by tens of degrees; the
    stations are therefore measured once, a new spline is fitted through the

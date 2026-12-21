@@ -14,6 +14,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 from qtpy.QtCore import Qt
 from qtpy.QtWidgets import (
     QAbstractItemView,
@@ -51,12 +52,17 @@ from microtubulewidget.napari._common import (
     row,
 )
 from microtubulewidget.napari.session import FieldSession, SegmentPaths, default_user
+from microtubulewidget.segment.detectors import DETECTORS
 from microtubulewidget.settings import AnalysisSettings
 
 SEGMENT_COLUMNS = ("Segment", "Status", "Lateral (nm)", "Axial (nm)", "Length (µm)", "Review")
 DEFAULT_MEANING = "reviewed and approved"
 EDGE_WIDTH_UM = 0.08
 REGIONS_NAME = "exclusion regions"
+MANUAL_NAME = "manual segments"
+PREVIEW_MASK_NAME = "segmentation preview: mask"
+PREVIEW_SEGMENTS_NAME = "segmentation preview: segments"
+COMPARE_COLUMNS = ("Detector", "Segments", "Length (µm)", "Objects", "Mask (%)")
 
 
 class LayerSet:
@@ -68,6 +74,10 @@ class LayerSet:
         self.segments: dict[str, Any] = {}
         self.regions: Any = None
         """Shapes layer of user-drawn regions not to measure (SEG-11)."""
+        self.manual: Any = None
+        """Shapes layer of microtubules drawn by hand (SEG-16)."""
+        self.preview: dict[str, Any] = {}
+        """Layers of the segmentation preview (SEG-15)."""
 
     def show_images(self, specs: list[Any]) -> None:
         """Show image layers, reusing the existing ones."""
@@ -144,6 +154,80 @@ class LayerSet:
             return []
         return list(self.regions.data)
 
+    def show_manual(self, scale: tuple[float, float, float]) -> Any:
+        """Show (or select) the layer for drawing missed microtubules, in pixels (SEG-16)."""
+        if self.manual is None or self.manual not in self.viewer.layers:
+            self.manual = self.viewer.add_shapes(
+                None,
+                ndim=3,
+                scale=scale,
+                name=MANUAL_NAME,
+                shape_type="path",
+                edge_color="magenta",
+                edge_width=2,
+            )
+        self.viewer.layers.selection.active = self.manual
+        self.manual.mode = "add_path"
+        return self.manual
+
+    def manual_paths(self) -> list[Any]:
+        """Return the drawn centrelines, as arrays of ``(z, y, x)`` pixel vertices."""
+        if self.manual is None or self.manual not in self.viewer.layers:
+            return []
+        return [
+            d
+            for d, kind in zip(self.manual.data, self.manual.shape_type, strict=True)
+            if kind in ("path", "line")
+        ]
+
+    def show_preview(self, preview: Any, scale: tuple[float, float]) -> None:
+        """Show a segmentation preview: the filament mask and the candidate segments (SEG-15)."""
+        mask = preview.ridge.mask.astype(np.uint8)
+        labels = np.clip(preview.graph.labels, 0, None).astype(np.int32)
+        for key, data, make in (
+            (PREVIEW_MASK_NAME, mask, self._add_mask),
+            (PREVIEW_SEGMENTS_NAME, labels, self._add_labels),
+        ):
+            layer = self.preview.get(key)
+            if (
+                layer is not None
+                and layer in self.viewer.layers
+                and layer.data.shape == data.shape
+            ):
+                layer.data = data
+                layer.scale = scale
+            else:
+                if layer is not None and layer in self.viewer.layers:
+                    self.viewer.layers.remove(layer)
+                self.preview[key] = make(data, scale)
+
+    def _add_mask(self, data: Any, scale: tuple[float, float]) -> Any:
+        return self.viewer.add_image(
+            data,
+            name=PREVIEW_MASK_NAME,
+            scale=scale,
+            colormap="cyan",
+            opacity=0.35,
+            blending="additive",
+            contrast_limits=(0, 1),
+        )
+
+    def _add_labels(self, data: Any, scale: tuple[float, float]) -> Any:
+        return self.viewer.add_labels(data, name=PREVIEW_SEGMENTS_NAME, scale=scale)
+
+    def clear_manual(self) -> None:
+        """Remove the layer of microtubules drawn by hand (it belongs to the last file)."""
+        if self.manual is not None and self.manual in self.viewer.layers:
+            self.viewer.layers.remove(self.manual)
+        self.manual = None
+
+    def clear_preview(self) -> None:
+        """Remove the segmentation preview layers."""
+        for layer in self.preview.values():
+            if layer in self.viewer.layers:
+                self.viewer.layers.remove(layer)
+        self.preview = {}
+
     def clear_segments(self) -> None:
         """Remove the segment layers."""
         for layer in self.segments.values():
@@ -195,10 +279,14 @@ class AnalysisWidget(QWidget):
         self.series_index = 0
         self._filling = False
         self._settings_profile: object = ()
+        self.preview: Any = None
+        """The last segmentation preview (SEG-15)."""
+        self.previews: dict[str, Any] = {}
+        """The last detector comparison, by detector."""
         """The profile the Analyse tab's selection controls were last set from."""
 
         layout = QVBoxLayout(self)
-        # Two panels (UI-01): setting up (1–3) above, results and outputs (4–6) below.
+        # Two panels (UI-01): setting up (1–4) above, results and outputs (5–7) below.
         self.top_tabs = QTabWidget()
         self.bottom_tabs = QTabWidget()
         splitter = QSplitter(Qt.Orientation.Vertical)
@@ -272,10 +360,121 @@ class AnalysisWidget(QWidget):
         meta_layout.addWidget(self.problems_label)
         self.top_tabs.addTab(meta, "2. Metadata and channels")
 
+        # ---------------------------------------------------- segmentation test
+        seg = QWidget()
+        seg_layout = QVBoxLayout(seg)
+        seg_layout.addWidget(
+            QLabel(
+                "Try line detectors and thresholds on this field before analysing, "
+                "so that as many microtubules as possible are found (SEG-15)."
+            )
+        )
+        defaults = AnalysisSettings()
+        self.detector_combo = QComboBox()
+        for name, description in DETECTORS.items():
+            self.detector_combo.addItem(description, name)
+        self.detector_combo.currentIndexChanged.connect(lambda _: self._detector_changed())
+        self.threshold_spin = QDoubleSpinBox()
+        self.threshold_spin.setRange(0.5, 30.0)
+        self.threshold_spin.setSingleStep(0.5)
+        self.threshold_spin.setDecimals(1)
+        self.threshold_spin.setValue(defaults.threshold_k)
+        self.threshold_spin.setToolTip(
+            "Threshold: median + k robust SD of the line response. Lower finds dimmer "
+            "microtubules, and more noise."
+        )
+        self.hysteresis_box = QCheckBox("Hysteresis, low k")
+        self.hysteresis_box.setToolTip(
+            "Keep dimmer pixels (above the low k) where they connect to pixels above the "
+            "threshold: dim stretches of a microtubule stay with its bright ones."
+        )
+        self.hysteresis_spin = QDoubleSpinBox()
+        self.hysteresis_spin.setRange(0.1, 29.5)
+        self.hysteresis_spin.setSingleStep(0.5)
+        self.hysteresis_spin.setDecimals(1)
+        self.hysteresis_spin.setValue(2.0)
+        self.hysteresis_spin.setEnabled(False)
+        self.hysteresis_box.toggled.connect(self.hysteresis_spin.setEnabled)
+        self.scales_edit = QLineEdit(", ".join(f"{v:g}" for v in defaults.ridge_scales))
+        self.scales_edit.setToolTip(
+            "Filter scales as multiples of the expected sigma, e.g. 0.75, 1.0"
+        )
+        self.background_spin = _length_spin(defaults.background_sigma_um, 0.0, 50.0)
+        self.background_spin.setToolTip("Scale of the background removed first; 0 for none.")
+        self.relative_spin = QDoubleSpinBox()
+        self.relative_spin.setRange(0.0, 1.0)
+        self.relative_spin.setSingleStep(0.05)
+        self.relative_spin.setDecimals(2)
+        self.relative_spin.setValue(defaults.relative_threshold)
+        self.relative_spin.setToolTip(
+            "Least fraction of the local maximum a mask pixel needs (keeps neighbours apart)."
+        )
+        self.min_object_spin = _length_spin(defaults.min_object_length_um, 0.0, 50.0)
+        self.min_object_spin.setToolTip("Mask objects shorter than this are dropped.")
+        self.elongation_spin = QDoubleSpinBox()
+        self.elongation_spin.setRange(1.0, 10.0)
+        self.elongation_spin.setSingleStep(0.5)
+        self.elongation_spin.setDecimals(1)
+        self.elongation_spin.setValue(defaults.line_elongation)
+        self.elongation_spin.setToolTip("Length of the oriented filters, in widths.")
+        seg_form = QFormLayout()
+        seg_form.addRow("Line detector", self.detector_combo)
+        seg_form.addRow("Threshold k", self.threshold_spin)
+        seg_form.addRow(self.hysteresis_box, self.hysteresis_spin)
+        seg_form.addRow("Filter scales", self.scales_edit)
+        seg_form.addRow("Background scale", self.background_spin)
+        seg_form.addRow("Relative threshold", self.relative_spin)
+        seg_form.addRow("Minimum object", self.min_object_spin)
+        seg_form.addRow("Filter length (oriented)", self.elongation_spin)
+        seg_layout.addLayout(seg_form)
+        self.preview_button = QPushButton("Preview")
+        self.preview_button.setToolTip("Show the mask and candidate segments of these settings.")
+        self.preview_button.clicked.connect(self.preview_segmentation)
+        self.compare_detectors_button = QPushButton("Compare detectors")
+        self.compare_detectors_button.setToolTip(
+            "Preview every line detector with these settings and list what each finds."
+        )
+        self.compare_detectors_button.clicked.connect(self.compare_detectors)
+        seg_layout.addLayout(row(self.preview_button, self.compare_detectors_button))
+        self.preview_label = QLabel()
+        self.preview_label.setWordWrap(True)
+        seg_layout.addWidget(self.preview_label)
+        self.compare_table = QTableWidget(0, len(COMPARE_COLUMNS))
+        self.compare_table.setHorizontalHeaderLabels(COMPARE_COLUMNS)
+        self.compare_table.verticalHeader().setVisible(False)
+        self.compare_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.compare_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.compare_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.compare_table.horizontalHeader().setSectionResizeMode(
+            0, QHeaderView.ResizeMode.Stretch
+        )
+        self.compare_table.cellDoubleClicked.connect(lambda r, _c: self.use_detector(r))
+        seg_layout.addWidget(self.compare_table)
+        self.use_detector_button = QPushButton("Use selected detector")
+        self.use_detector_button.clicked.connect(lambda: self.use_detector())
+        seg_layout.addWidget(self.use_detector_button)
+        self.draw_button = QPushButton("Draw missed microtubules…")
+        self.draw_button.setToolTip(
+            "Trace microtubules the segmentation misses as paths on the 'manual segments' "
+            "layer. They are measured like found ones, marked as drawn by hand, and the "
+            "result and report always warn of them (SEG-16)."
+        )
+        self.draw_button.clicked.connect(self.draw_manual)
+        seg_layout.addWidget(self.draw_button)
+        self.load_settings_button = QPushButton("Load settings…")
+        self.load_settings_button.clicked.connect(lambda: self.load_settings())
+        self.save_settings_button = QPushButton("Save settings…")
+        self.save_settings_button.clicked.connect(lambda: self.save_settings())
+        self.settings_file_label = QLabel("Settings: profile")
+        self.settings_file_label.setWordWrap(True)
+        seg_layout.addLayout(row(self.load_settings_button, self.save_settings_button))
+        seg_layout.addWidget(self.settings_file_label)
+        seg_layout.addStretch()
+        self.top_tabs.addTab(seg, "3. Segmentation")
+
         # ---------------------------------------------------- analysis
         run = QWidget()
         run_layout = QVBoxLayout(run)
-        defaults = AnalysisSettings()
         self.min_length_spin = _length_spin(defaults.min_length_um, 0.1, 100.0)
         self.min_length_spin.setToolTip("Shortest segment that is measured (SEG-03).")
         self.min_total_spin = _length_spin(defaults.min_length_total_um, 0.0, 10000.0)
@@ -313,7 +512,7 @@ class AnalysisWidget(QWidget):
         self.progress.setTextVisible(False)
         run_layout.addLayout(row(self.analyze_button, self.progress))
         run_layout.addStretch()
-        self.top_tabs.addTab(run, "3. Analyse")
+        self.top_tabs.addTab(run, "4. Analyse")
 
         # ---------------------------------------------------- results and review
         results = QWidget()
@@ -357,7 +556,7 @@ class AnalysisWidget(QWidget):
         self.undo_button = QPushButton("Undo review")
         self.undo_button.clicked.connect(self.undo_review)
         results_layout.addLayout(row(self.exclude_button, self.include_button, self.undo_button))
-        self.bottom_tabs.addTab(results, "4. Results and review")
+        self.bottom_tabs.addTab(results, "5. Results and review")
 
         # ---------------------------------------------------- outputs
         outputs = QWidget()
@@ -384,8 +583,15 @@ class AnalysisWidget(QWidget):
         self.xlsx_box = QCheckBox("XLSX")
         self.report_button = QPushButton("Write report")
         self.report_button.clicked.connect(self.write_report)
+        self.montage_png_box = QCheckBox("Montage PNG")
+        self.montage_tif_box = QCheckBox("Montage TIFF")
+        self.montage_png_box.setToolTip(
+            "Also write a montage image of every segmented microtubule (the report has it too)."
+        )
+        self.montage_tif_box.setToolTip(self.montage_png_box.toolTip())
         out_form.addRow(row(self.html_box, self.pdf_box, self.xlsx_box, self.report_button))
-        self.bottom_tabs.addTab(outputs, "5. Record and report")
+        out_form.addRow(row(self.montage_png_box, self.montage_tif_box))
+        self.bottom_tabs.addTab(outputs, "6. Record and report")
 
         # ---------------------------------------------------- approval
         approval = QWidget()
@@ -405,7 +611,7 @@ class AnalysisWidget(QWidget):
         self.verify_button = QPushButton("Check signature")
         self.verify_button.clicked.connect(self.check_signature)
         approval_form.addRow(row(self.approve_button, self.reject_button, self.verify_button))
-        self.bottom_tabs.addTab(approval, "6. Review and approval")
+        self.bottom_tabs.addTab(approval, "7. Review and approval")
 
         self.message_label = QLabel()
         self.message_label.setWordWrap(True)
@@ -416,6 +622,8 @@ class AnalysisWidget(QWidget):
             self.progress,
             [
                 self.open_button,
+                self.preview_button,
+                self.compare_detectors_button,
                 self.analyze_button,
                 self.record_button,
                 self.report_button,
@@ -434,7 +642,12 @@ class AnalysisWidget(QWidget):
     def _update_buttons(self) -> None:
         has_stack = self.session.stack is not None
         has_result = self.session.done is not None
-        self.analyze_button.setEnabled(has_stack and not self.session.problems())
+        ready = has_stack and not self.session.problems()
+        self.analyze_button.setEnabled(ready)
+        self.preview_button.setEnabled(ready)
+        self.compare_detectors_button.setEnabled(ready)
+        self.use_detector_button.setEnabled(self.compare_table.rowCount() > 0)
+        self.draw_button.setEnabled(has_stack)
         for widget in (
             self.record_button,
             self.report_button,
@@ -526,6 +739,10 @@ class AnalysisWidget(QWidget):
     def _opened(self) -> None:
         self.layers.show_images(self.session.image_layers())
         self.layers.clear_segments()
+        self.layers.clear_preview()
+        self.layers.clear_manual()
+        self.compare_table.setRowCount(0)
+        self.preview_label.clear()
         self.layers.show_regions(self.session.display_scale())
         self._fill_roles()
         self._fill_metadata()
@@ -622,47 +839,102 @@ class AnalysisWidget(QWidget):
 
     def analyze(self) -> None:
         """Analyse the open field in a worker thread."""
+        if not self._apply_settings():
+            return
+        if self.session.set_regions(self.layers.region_shapes()):
+            self._say(f"Excluding {len(self.session.regions)} drawn region(s) (SEG-11).")
+        if self.session.set_manual(self.layers.manual_paths()):
+            self._say(
+                f"Adding {len(self.session.manual)} microtubule(s) drawn by hand; the result "
+                "will carry a warning (SEG-16)."
+            )
+        self.runner.run(self.session.analyze, lambda _: self._analysed(), "Analysing")
+
+    def _apply_settings(self) -> bool:
+        """Give the session the settings of the controls and the text box; say why not."""
         from microtubulewidget.cli import parse_settings
 
         text = self.settings_edit.text().replace(",", " ").split()
         try:
-            parse_settings(text)
+            typed = dict(t.split("=", 1) for t in text)
+            overrides = {**self.selection_settings(), **typed}
+            parse_settings(
+                [f"{k}={v}" for k, v in overrides.items()], self.session.base_settings()
+            )
         except ValueError as exc:
             self._say(f"Settings: {exc}", error=True)
-            return
-        typed = dict(t.split("=", 1) for t in text)
-        self.session.settings = {**self.selection_settings(), **typed}
-        if self.session.set_regions(self.layers.region_shapes()):
-            self._say(f"Excluding {len(self.session.regions)} drawn region(s) (SEG-11).")
-        self.runner.run(self.session.analyze, lambda _: self._analysed(), "Analysing")
+            return False
+        self.session.settings = overrides
+        return True
 
-    def selection_settings(self) -> dict[str, str]:
-        """Return the selection settings of the Analyse tab that differ from the base.
-
-        The base is the profile's settings, or the defaults without a profile, so
-        that controls left alone do not override the profile. Settings typed in
-        the text box win over the controls.
-        """
-        base = self.session.base_settings()
+    def control_settings(self) -> dict[str, Any]:
+        """Return the values of the Segmentation and Analyse tabs' controls, by setting."""
+        text = self.scales_edit.text().replace(";", ",")
+        try:
+            scales = tuple(float(v) for v in text.split(",") if v.strip())
+        except ValueError:
+            raise ValueError(f"filter scales must be numbers, got {text!r}") from None
         radius = 0.0 if self.include_curved_box.isChecked() else self.min_radius_spin.value()
-        chosen: dict[str, float | int] = {
+        return {
+            "line_detector": self.detector_combo.currentData(),
+            "threshold_k": self.threshold_spin.value(),
+            "hysteresis_k": (
+                self.hysteresis_spin.value() if self.hysteresis_box.isChecked() else None
+            ),
+            "ridge_scales": scales,
+            "background_sigma_um": self.background_spin.value(),
+            "relative_threshold": self.relative_spin.value(),
+            "min_object_length_um": self.min_object_spin.value(),
+            "line_elongation": self.elongation_spin.value(),
             "min_length_um": self.min_length_spin.value(),
             "min_length_total_um": self.min_total_spin.value(),
             "min_segments": self.min_segments_spin.value(),
             "min_curvature_radius_um": radius,
         }
-        return {
-            key: f"{value:g}"
-            for key, value in chosen.items()
-            if not math.isclose(value, getattr(base, key))
-        }
 
-    def _show_selection_settings(self) -> None:
-        """Show the profile's (or default) selection settings when the profile changes."""
-        if self.session.profile_path == self._settings_profile:
-            return
-        self._settings_profile = self.session.profile_path
+    def selection_settings(self) -> dict[str, str]:
+        """Return the settings of the Segmentation and Analyse tabs that differ from the base.
+
+        The base is the profile's settings (or the defaults without a profile), then
+        a loaded settings file's, so that controls left alone do not override them.
+        Settings typed in the text box win over the controls.
+        """
+        from microtubulewidget.settings import settings_changes
+
         base = self.session.base_settings()
+        values = base.to_dict()
+        for key, value in self.control_settings().items():
+            same = (
+                value == values[key]
+                if not isinstance(value, float) or values[key] is None
+                else math.isclose(value, values[key])
+            )
+            if isinstance(value, tuple):
+                same = len(value) == len(values[key]) and all(
+                    math.isclose(a, b) for a, b in zip(value, values[key], strict=True)
+                )
+            if not same:
+                values[key] = list(value) if isinstance(value, tuple) else value
+        changed = AnalysisSettings.from_dict(values)
+        return settings_changes(changed, base)
+
+    def _show_selection_settings(self, *, force: bool = False) -> None:
+        """Show the base settings in the controls when the profile or settings file changes."""
+        key = (self.session.profile_path, self.session.settings_file)
+        if key == self._settings_profile and not force:
+            return
+        self._settings_profile = key
+        base = self.session.base_settings()
+        self.detector_combo.setCurrentIndex(self.detector_combo.findData(base.line_detector))
+        self.threshold_spin.setValue(base.threshold_k)
+        self.hysteresis_box.setChecked(base.hysteresis_k is not None)
+        if base.hysteresis_k is not None:
+            self.hysteresis_spin.setValue(base.hysteresis_k)
+        self.scales_edit.setText(", ".join(f"{v:g}" for v in base.ridge_scales))
+        self.background_spin.setValue(base.background_sigma_um)
+        self.relative_spin.setValue(base.relative_threshold)
+        self.min_object_spin.setValue(base.min_object_length_um)
+        self.elongation_spin.setValue(base.line_elongation)
         self.min_length_spin.setValue(base.min_length_um)
         self.min_total_spin.setValue(base.min_length_total_um)
         self.min_segments_spin.setValue(base.min_segments)
@@ -670,6 +942,137 @@ class AnalysisWidget(QWidget):
         self.include_curved_box.setChecked(curved)
         if not curved:
             self.min_radius_spin.setValue(base.min_curvature_radius_um)
+        self._detector_changed()
+
+    def _detector_changed(self) -> None:
+        self.elongation_spin.setEnabled(self.detector_combo.currentData() == "oriented")
+
+    # ------------------------------------------------------------ segmentation test (SEG-15)
+
+    def preview_segmentation(self) -> None:
+        """Preview the mask and candidate segments of the current settings, in a worker."""
+        if not self._apply_settings():
+            return
+        self.session.set_regions(self.layers.region_shapes())
+        self.runner.run(lambda: self.session.preview_segmentation(), self._previewed, "Previewing")
+
+    def _previewed(self, preview: Any) -> None:
+        self.preview = preview
+        self.layers.show_preview(preview, self.session.display_scale()[1:])
+        self.preview_label.setText(
+            f"{DETECTORS[preview.detector]}: {preview.n_segments} candidate segments of "
+            f"at least {preview.min_length_um:g} µm, {preview.total_length_um:.1f} µm in "
+            f"total, in {preview.n_objects} mask objects ({100 * preview.coverage:.1f}% of "
+            "the field). Check the preview layers for missed or false microtubules."
+        )
+        self._say("Segmentation preview shown.")
+
+    def compare_detectors(self) -> None:
+        """Preview every line detector with the current settings and list the results."""
+        if not self._apply_settings():
+            return
+        self.session.set_regions(self.layers.region_shapes())
+        self.runner.run(
+            lambda: self.session.preview_segmentation(compare=True),
+            self._compared,
+            "Comparing detectors",
+        )
+
+    def _compared(self, previews: dict[str, Any]) -> None:
+        self.previews = previews
+        table = self.compare_table
+        table.setSortingEnabled(False)
+        table.setRowCount(len(previews))
+        for number, (name, p) in enumerate(previews.items()):
+            values = (
+                name,
+                str(p.n_segments),
+                f"{p.total_length_um:.1f}",
+                str(p.n_objects),
+                f"{100 * p.coverage:.1f}",
+            )
+            for column, value in enumerate(values):
+                item = _SortItem(value)
+                if column == 0:
+                    item.setData(Qt.ItemDataRole.UserRole, name)
+                    item.setToolTip(DETECTORS[name])
+                else:
+                    item.setTextAlignment(RIGHT)
+                table.setItem(number, column, item)
+        table.setSortingEnabled(True)
+        table.sortItems(2, Qt.SortOrder.DescendingOrder)
+        best = table.item(0, 0).data(Qt.ItemDataRole.UserRole) if previews else None
+        self._update_buttons()
+        if best is not None:
+            table.selectRow(0)
+            self.layers.show_preview(previews[best], self.session.display_scale()[1:])
+            self._say(
+                f"Compared {len(previews)} detectors: {best} finds the most segment length "
+                "(shown). Select a row and press 'Use selected detector' to use it."
+            )
+
+    def use_detector(self, row_number: int | None = None) -> None:
+        """Use the detector of the selected (or given) row of the comparison table."""
+        if row_number is None:
+            rows = {index.row() for index in self.compare_table.selectedIndexes()}
+            if not rows:
+                self._say("Select a detector in the table first.", error=True)
+                return
+            row_number = min(rows)
+        name = self.compare_table.item(row_number, 0).data(Qt.ItemDataRole.UserRole)
+        self.detector_combo.setCurrentIndex(self.detector_combo.findData(name))
+        preview = getattr(self, "previews", {}).get(name)
+        if preview is not None:
+            self.layers.show_preview(preview, self.session.display_scale()[1:])
+        self._say(f"Line detector: {DETECTORS[name]}.")
+
+    def draw_manual(self) -> None:
+        """Select the layer for tracing microtubules the segmentation misses (SEG-16)."""
+        self.layers.show_manual(self.session.display_scale())
+        self._say(
+            "Draw a path along each missed microtubule on the 'manual segments' layer "
+            "(click its points, double-click to finish), then analyse. Drawn segments are "
+            "measured, marked as drawn by hand, and the result and report warn of them."
+        )
+
+    def load_settings(self, path: str | None = None) -> None:
+        """Load saved analysis settings and show them in the controls (SEG-17)."""
+        if path is None:
+            from qtpy.QtWidgets import QFileDialog
+
+            path, _ = QFileDialog.getOpenFileName(
+                self, "Load analysis settings", "", "Settings (*.toml)"
+            )
+            if not path:
+                return
+        try:
+            self.session.load_settings(path)
+        except ValueError as exc:
+            self._say(f"Settings: {exc}", error=True)
+            return
+        self.settings_edit.clear()
+        self._show_selection_settings(force=True)
+        self.settings_file_label.setText(f"Settings: {Path(path).name} (on top of the profile)")
+        self._say(f"Loaded settings from {Path(path).name}.")
+
+    def save_settings(self, path: str | None = None) -> None:
+        """Save the settings the analysis would use now, to load them again later (SEG-17)."""
+        if not self._apply_settings():
+            return
+        if path is None:
+            from qtpy.QtWidgets import QFileDialog
+
+            path, _ = QFileDialog.getSaveFileName(
+                self, "Save analysis settings", "mt-settings.toml", "Settings (*.toml)"
+            )
+            if not path:
+                return
+        try:
+            written = self.session.save_settings(path)
+        except (OSError, ValueError) as exc:
+            self._say(f"Settings: {exc}", error=True)
+            return
+        self._say(f"Saved the analysis settings to {written.name}.")
 
     def _analysed(self) -> None:
         self.bottom_tabs.setCurrentIndex(0)
@@ -798,14 +1201,24 @@ class AnalysisWidget(QWidget):
             f for f, box in (("html", self.html_box), ("pdf", self.pdf_box)) if box.isChecked()
         }
         xlsx = self.xlsx_box.isChecked()
-        if not folder or not (formats or xlsx):
+        montage = {
+            f
+            for f, box in (("png", self.montage_png_box), ("tif", self.montage_tif_box))
+            if box.isChecked()
+        }
+        if not folder or not (formats or xlsx or montage):
             self._say("Choose a report folder and at least one format.", error=True)
             return
         database = self.database_edit.text().strip() or None
         operator = self.reviewer_edit.text().strip() or None
         self.runner.run(
             lambda: self.session.write_report(
-                folder, formats, xlsx=xlsx, database=database, operator=operator
+                folder,
+                formats,
+                xlsx=xlsx,
+                montage=montage,
+                database=database,
+                operator=operator,
             ),
             self._reports_written,
             "Writing the report",

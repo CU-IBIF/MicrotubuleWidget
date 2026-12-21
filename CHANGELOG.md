@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+### Added
+- Segmentation test before analysis (SEG-15): a *Segmentation* tab in the
+  analysis widget (tabs are now 1–4 above and 5–7 below) previews the filament
+  mask and candidate segments of the current settings, and compares six line
+  detectors on the field: Hessian ridge (default), Frangi, Sato, Meijering,
+  oriented elongated filters, and top-hat (`line_detector`), with optional
+  hysteresis thresholding (`hysteresis_k`) to keep dim stretches. Also
+  `microtubulewidget.analysis.preview_segmentation` and `compare_detectors`.
+- Microtubules drawn by hand (SEG-16): paths on a *manual segments* layer, or
+  `--manual-segments FILE`, are measured and selected like found segments,
+  replace found segments they run along, are marked (`manual` column in the
+  segment table file, "drawn by hand" in the widget), are recorded with the
+  inputs, and always give a warning in the result and report.
+- Saved analysis settings (SEG-17): *Save settings…* / *Load settings…* in the
+  analysis widget and `mtwidget analyze --settings-file FILE` (TOML with an
+  `[analysis]` table, as in profiles); results record the file's name and
+  SHA-256.
+- Segment montage (REP-01): the field report shows every segment (up to 64,
+  accepted first) cropped from the projection, with its centreline, number,
+  and width or rejection reason; `--montage png,tif` and the widget's
+  *Montage PNG* / *Montage TIFF* also write it as image files with every
+  segment (one per image for `pair`). `report.figures.montage_png` and
+  `montage_image`.
+
 ### Changed
 - The analysis widget has two panels of tabs: 1–3 (file, metadata, analyse)
   above and 4–6 (results, record, approval) below (UI-01). The comparison

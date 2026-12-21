@@ -15,10 +15,13 @@ from __future__ import annotations
 
 import math
 from collections import Counter
-from dataclasses import dataclass, field
+from collections.abc import Sequence
+from dataclasses import dataclass, field, replace
+from itertools import pairwise
 
 import numpy as np
 from numpy.typing import NDArray
+from scipy import ndimage
 
 from microtubulewidget.measure.crosssection import (
     CROWDED,
@@ -79,6 +82,8 @@ class SegmentResult:
     sbr: float
     review: str = ""
     """The reviewer's decision, if the status was set by hand (SEG-12)."""
+    manual: bool = False
+    """Drawn by hand, not found by the segmentation (SEG-16)."""
 
     @property
     def accepted(self) -> bool:
@@ -285,6 +290,7 @@ def analyze_volume(
     tube: TubeModel | None = None,
     nominal_saturation: float | None = None,
     saturated_voxels: NDArray[np.bool_] | None = None,
+    manual_paths: Sequence[NDArray[np.float64]] = (),
 ) -> FieldResult:
     """Segment microtubules in a stack and measure their widths.
 
@@ -310,6 +316,11 @@ def analyze_volume(
         Saturated voxels ``(z, y, x)`` found in another acquisition of the same
         field, normally the raw image of a processed one (IMP-07). Replaces the
         check on ``volume``, whose intensities processing has changed.
+    manual_paths
+        Centrelines drawn by hand, each ``(n, 2)`` vertices ``(y, x)`` in pixels, of
+        microtubules the segmentation missed (SEG-16). They are measured and
+        selected like found segments, replace found segments they run along, are
+        marked as drawn, and always give a warning.
     """
     settings = settings or AnalysisSettings()
     tube = tube or TubeModel()
@@ -335,6 +346,9 @@ def analyze_volume(
         spur_px=max(1, round(trim_px)),
         stub_px=max(1, round(settings.spur_factor * lateral / pixel)),
     )
+    n_found = len(graph.segments)
+    if manual_paths:
+        graph, n_found = add_manual_segments(graph, manual_paths, lateral / pixel)
 
     saturated_fraction = (
         float(np.count_nonzero(sat_voxels)) / volume.size if sat_voxels is not None else 0.0
@@ -356,11 +370,19 @@ def analyze_volume(
     ]
     depth_um = (volume.shape[0] - 1) * vz
     segments = select_segments(measurements, settings, expected_fwhm_um, depth_um)
+    if len(segments) > n_found:
+        segments = tuple(
+            replace(segment, manual=True) if number >= n_found else segment
+            for number, segment in enumerate(segments)
+        )
 
     lateral_summary, axial_summary, corrected, status, shortfall = field_summaries(
         segments, settings, tube
     )
     warnings: list[str] = [] if shortfall is None else [shortfall]
+    drawn = [s for s in segments if s.manual]
+    if drawn:
+        warnings.append(manual_warning(drawn))
     if saturated_fraction > SATURATION_WARNING_FRACTION:
         warnings.append(
             f"{100 * saturated_fraction:.2f}% of voxels are saturated (above "
@@ -398,6 +420,173 @@ def analyze_volume(
     )
 
 
+@dataclass(frozen=True)
+class SegmentationPreview:
+    """The filament mask and candidate segments of one set of settings (SEG-15).
+
+    What the analysis would start from, before any segment is measured: the
+    preview is quick enough to try detectors and thresholds on the open field.
+    """
+
+    detector: str
+    ridge: RidgeResult
+    graph: SkeletonGraph
+    pixel_um: float
+    min_length_um: float
+
+    @property
+    def lengths_um(self) -> list[float]:
+        """Length of each candidate segment along its skeleton pixels."""
+        out = []
+        for pixels in self.graph.segments:
+            steps = np.diff(pixels.astype(np.float64), axis=0)
+            out.append(float(np.hypot(steps[:, 0], steps[:, 1]).sum()) * self.pixel_um)
+        return out
+
+    @property
+    def n_segments(self) -> int:
+        """Candidate segments at least the minimum segment length long."""
+        return sum(1 for length in self.lengths_um if length >= self.min_length_um)
+
+    @property
+    def total_length_um(self) -> float:
+        """Total length of those candidate segments."""
+        return sum(length for length in self.lengths_um if length >= self.min_length_um)
+
+    @property
+    def n_objects(self) -> int:
+        """Connected objects of the filament mask."""
+        return int(ndimage.label(self.ridge.mask, structure=np.ones((3, 3)))[1])
+
+    @property
+    def coverage(self) -> float:
+        """Fraction of the field in the filament mask."""
+        return float(self.ridge.mask.mean())
+
+
+def preview_segmentation(
+    volume: NDArray[np.generic],
+    voxel_size_um: tuple[float, float, float],
+    expected_fwhm_um: tuple[float, float],
+    settings: AnalysisSettings | None = None,
+    *,
+    exclude: NDArray[np.bool_] | None = None,
+) -> SegmentationPreview:
+    """Return the filament mask and candidate segments the analysis would measure (SEG-15).
+
+    The same steps as :func:`analyze_volume` up to the skeleton graph; regions in
+    ``exclude`` are left out of the mask.
+    """
+    settings = settings or AnalysisSettings()
+    pixel = voxel_size_um[1]
+    lateral = expected_fwhm_um[1]
+    ridge = find_filaments(volume, voxel_size_um, expected_fwhm_um, settings)
+    if exclude is not None:
+        ridge = replace(ridge, mask=ridge.mask & ~np.asarray(exclude, dtype=np.bool_))
+    trim_px = settings.junction_trim_factor * lateral / pixel
+    graph = skeleton_graph(
+        ridge.mask,
+        trim_px,
+        spur_px=max(1, round(trim_px)),
+        stub_px=max(1, round(settings.spur_factor * lateral / pixel)),
+    )
+    return SegmentationPreview(settings.line_detector, ridge, graph, pixel, settings.min_length_um)
+
+
+def compare_detectors(
+    volume: NDArray[np.generic],
+    voxel_size_um: tuple[float, float, float],
+    expected_fwhm_um: tuple[float, float],
+    settings: AnalysisSettings | None = None,
+    *,
+    detectors: Sequence[str] | None = None,
+    exclude: NDArray[np.bool_] | None = None,
+) -> dict[str, SegmentationPreview]:
+    """Preview the segmentation with each line detector and otherwise equal settings (SEG-15)."""
+    from microtubulewidget.segment.detectors import DETECTORS
+
+    settings = settings or AnalysisSettings()
+    return {
+        name: preview_segmentation(
+            volume,
+            voxel_size_um,
+            expected_fwhm_um,
+            replace(settings, line_detector=name),
+            exclude=exclude,
+        )
+        for name in (detectors or list(DETECTORS))
+    }
+
+
+def manual_warning(drawn: Sequence[SegmentResult]) -> str:
+    """Return the warning a field with segments drawn by hand always carries (SEG-16)."""
+    accepted = sum(1 for s in drawn if s.accepted)
+    numbers = ", ".join(str(s.index) for s in drawn)
+    return (
+        f"{len(drawn)} segment(s) drawn by hand ({numbers}), {accepted} accepted: the "
+        "segmentation did not find them, so the widths depend on the user's tracing "
+        "(SEG-16)"
+    )
+
+
+def _path_pixels(path: NDArray[np.float64], shape: tuple[int, int]) -> NDArray[np.int64]:
+    """Ordered, connected pixels ``(y, x)`` along a drawn polyline, inside the image."""
+    from skimage.draw import line
+
+    vertices = np.rint(np.asarray(path, dtype=np.float64)[:, -2:]).astype(np.int64)
+    pieces = [vertices[:1]]
+    for (y0, x0), (y1, x1) in pairwise(vertices):
+        rr, cc = line(int(y0), int(x0), int(y1), int(x1))  # type: ignore[no-untyped-call]
+        pieces.append(np.column_stack([rr, cc])[1:])
+    pixels = np.concatenate(pieces)
+    inside = (
+        (pixels[:, 0] >= 0)
+        & (pixels[:, 0] < shape[0])
+        & (pixels[:, 1] >= 0)
+        & (pixels[:, 1] < shape[1])
+    )
+    return pixels[inside]
+
+
+def add_manual_segments(
+    graph: SkeletonGraph, paths: Sequence[NDArray[np.float64]], width_px: float
+) -> tuple[SkeletonGraph, int]:
+    """Add centrelines drawn by hand to the segments of a skeleton (SEG-16).
+
+    A found segment that runs along a drawn one (more than half of its pixels within
+    one expected width of the drawn path) is dropped, so that no filament is
+    measured twice. Returns the new graph, with the found segments first and the
+    drawn ones after them, and the number of found segments kept.
+    """
+    shape = (graph.labels.shape[0], graph.labels.shape[1])
+    drawn = [p for p in (_path_pixels(path, shape) for path in paths) if len(p) >= 2]
+    if not drawn:
+        return graph, len(graph.segments)
+    near = np.zeros(shape, dtype=np.bool_)
+    for pixels in drawn:
+        near[pixels[:, 0], pixels[:, 1]] = True
+    near = ndimage.distance_transform_edt(~near) <= max(1.0, width_px)
+    kept = [
+        number
+        for number, pixels in enumerate(graph.segments)
+        if near[pixels[:, 0], pixels[:, 1]].mean() <= 0.5
+    ]
+    lookup = np.zeros(len(graph.segments) + 1, dtype=np.int64)
+    for new, old in enumerate(kept, start=1):
+        lookup[old + 1] = new
+    labels = np.where(graph.labels > 0, lookup[np.clip(graph.labels, 0, None)], graph.labels)
+    for new, pixels in enumerate(drawn, start=len(kept) + 1):
+        labels[pixels[:, 0], pixels[:, 1]] = new
+    segments = tuple(graph.segments[i] for i in kept) + tuple(drawn)
+    skeleton = graph.skeleton.copy()
+    for pixels in drawn:
+        skeleton[pixels[:, 0], pixels[:, 1]] = True
+    return (
+        replace(graph, skeleton=skeleton, labels=labels.astype(np.int64), segments=segments),
+        len(kept),
+    )
+
+
 __all__ = [
     "ACCEPTED",
     "EVALUATED",
@@ -406,8 +595,13 @@ __all__ = [
     "REASONS",
     "FieldResult",
     "SegmentResult",
+    "SegmentationPreview",
+    "add_manual_segments",
     "analyze_volume",
+    "compare_detectors",
     "detector_saturation",
     "field_summaries",
+    "manual_warning",
+    "preview_segmentation",
     "select_segments",
 ]

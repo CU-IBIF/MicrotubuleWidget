@@ -56,6 +56,8 @@ class ReportOptions:
 
     formats: frozenset[str] = frozenset()
     xlsx: bool = False
+    montage: frozenset[str] = frozenset()
+    """Image files of the segment montage: ``png``, ``tif`` (REP-01)."""
     page_size: str = "letter"
     template: str | None = None
     branding: doc.Branding = field(default_factory=doc.Branding)
@@ -63,6 +65,8 @@ class ReportOptions:
     def __post_init__(self) -> None:
         if not self.formats <= REPORT_FORMATS:
             raise ReportError(f"report formats must be among {sorted(REPORT_FORMATS)}")
+        if not self.montage <= MONTAGE_FORMATS:
+            raise ReportError(f"montage formats must be among {sorted(MONTAGE_FORMATS)}")
         if self.page_size not in PAGE_SIZES:
             raise ReportError(f"page size must be one of {', '.join(PAGE_SIZES)}")
         if self.template is not None:
@@ -75,8 +79,51 @@ class ReportOptions:
 
     @property
     def wanted(self) -> bool:
-        """Whether any report or workbook is asked for."""
-        return bool(self.formats) or self.xlsx
+        """Whether any report, workbook, or montage is asked for."""
+        return bool(self.formats) or self.xlsx or bool(self.montage)
+
+
+MONTAGE_FORMATS = frozenset({"png", "tif"})
+
+
+def parse_montage(text: str | None) -> frozenset[str]:
+    """Parse ``png,tif`` (``tiff`` is taken for ``tif``).
+
+    Raises
+    ------
+    ReportError
+        If a format is unknown.
+    """
+    if not text:
+        return frozenset()
+    formats = frozenset(
+        "tif" if part == "tiff" else part
+        for part in (p.strip().lower() for p in text.split(","))
+        if part
+    )
+    unknown = sorted(formats - MONTAGE_FORMATS)
+    if unknown:
+        raise ReportError(f"unknown montage format(s) {unknown}; use png, tif, or png,tif")
+    return formats
+
+
+def write_montage(done: Analysed, base: Path, formats: Iterable[str]) -> list[Path]:
+    """Write the montage of every segment as PNG and/or TIFF beside the report (REP-01)."""
+    from microtubulewidget.report import figures
+
+    written = []
+    for fmt in sorted(formats):
+        target = base.with_name(base.name + f"_montage.{fmt}")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if fmt == "png":
+            target.write_bytes(figures.montage_png(done.volume, done.result, dpi=200))
+        else:
+            import tifffile
+
+            image = figures.montage_image(done.volume, done.result, dpi=200)
+            tifffile.imwrite(target, image, photometric="rgb", compression="zlib")
+        written.append(target)
+    return written
 
 
 def parse_formats(text: str | None) -> frozenset[str]:
@@ -266,6 +313,8 @@ def publish_field(
         written += write_report(report, base, options)
     if options.xlsx:
         written.append(write_workbook(base.with_name(base.name + ".xlsx"), field_sheets(done)))
+    if options.montage:
+        written += write_montage(done, base, options.montage)
     return written
 
 
@@ -316,6 +365,9 @@ def publish_pair(
         for side, done in (("Reference", reference), ("Enhanced", enhanced)):
             sheets.append((f"{side} segments", SEGMENT_COLUMNS, list(segment_rows(done.result))))
         written.append(write_workbook(base.with_name(base.name + ".xlsx"), sheets))
+    if options.montage:
+        for side, done in (("reference", reference), ("enhanced", enhanced)):
+            written += write_montage(done, base.with_name(f"{base.name}_{side}"), options.montage)
     return written
 
 

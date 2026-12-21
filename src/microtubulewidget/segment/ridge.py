@@ -4,12 +4,15 @@
    and projected along z by its maximum; the plane of the maximum is kept as
    a first focus estimate.
 2. A broad background (Gaussian of ``background_sigma_um``) is subtracted.
-3. The scale-normalised Hessian is computed at several scales around the
-   expected lateral sigma; the ridge response is the largest
-   ``−σ² · λ_min`` over scales, where ``λ_min`` is the most negative Hessian
-   eigenvalue (bright lines have one strongly negative eigenvalue).
+3. A line detector (``line_detector``, :mod:`.detectors`) gives the line
+   response at scales around the expected lateral sigma. The default is the
+   scale-normalised Hessian: the largest ``−σ² · λ_min`` over scales, where
+   ``λ_min`` is the most negative Hessian eigenvalue (bright lines have one
+   strongly negative eigenvalue).
 4. The threshold is the median of the response plus ``k`` robust standard
-   deviations (1.4826 × MAD), unless an absolute threshold is given. A pixel
+   deviations (1.4826 × MAD), unless an absolute threshold is given. With
+   ``hysteresis_k``, pixels above a lower threshold also join the mask where
+   they connect to pixels above the threshold, keeping dim stretches. A pixel
    must also reach ``relative_threshold`` of the largest response within one
    expected width, so that the valley between two resolved neighbouring
    filaments is not part of the mask. Objects too small to hold a measurable
@@ -24,6 +27,7 @@ import numpy as np
 from numpy.typing import NDArray
 from scipy import ndimage
 
+from microtubulewidget.segment.detectors import hessian_response, line_response
 from microtubulewidget.settings import AnalysisSettings
 from microtubulewidget.theory.tube import FWHM_PER_SIGMA
 
@@ -45,15 +49,7 @@ def ridge_response(
     image: NDArray[np.float64], sigmas_px: tuple[float, ...]
 ) -> NDArray[np.float64]:
     """Return the largest scale-normalised ``−σ² λ_min`` over the scales (signed)."""
-    best = np.full(image.shape, -np.inf)
-    for sigma in sigmas_px:
-        hyy = ndimage.gaussian_filter(image, sigma, order=(2, 0))
-        hxx = ndimage.gaussian_filter(image, sigma, order=(0, 2))
-        hxy = ndimage.gaussian_filter(image, sigma, order=(1, 1))
-        mean = (hxx + hyy) / 2.0
-        radius = np.sqrt(((hxx - hyy) / 2.0) ** 2 + hxy**2)
-        best = np.maximum(best, -(sigma**2) * (mean - radius))
-    return best
+    return hessian_response(image, sigmas_px)
 
 
 def robust_threshold(response: NDArray[np.float64], k: float) -> float:
@@ -111,13 +107,25 @@ def find_filaments(
     image = projection
     if settings.background_sigma_um > 0:
         image = projection - ndimage.gaussian_filter(projection, settings.background_sigma_um / vy)
-    response = ridge_response(image, tuple(s * sigma_lat_px for s in settings.ridge_scales))
+    response = line_response(
+        image,
+        settings.line_detector,
+        tuple(s * sigma_lat_px for s in settings.ridge_scales),
+        width_px=lateral / vy,
+        elongation=settings.line_elongation,
+    )
     threshold = (
         settings.threshold
         if settings.threshold is not None
         else robust_threshold(response, settings.threshold_k)
     )
     mask = response > threshold
+    if settings.hysteresis_k is not None:
+        from skimage.filters import apply_hysteresis_threshold
+
+        low = min(threshold, robust_threshold(response, settings.hysteresis_k))
+        strong = apply_hysteresis_threshold(response, low, threshold)  # type: ignore[no-untyped-call]
+        mask = np.asarray(strong, dtype=np.bool_)
     if settings.relative_threshold > 0:
         # Valleys between resolved neighbours respond weakly but positively; keep only
         # pixels near the local ridge maximum so that neighbours stay apart.

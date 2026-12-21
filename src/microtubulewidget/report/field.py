@@ -20,6 +20,7 @@ from microtubulewidget.export import software_versions
 from microtubulewidget.report import figures
 
 if TYPE_CHECKING:
+    from microtubulewidget.analysis import FieldResult
     from microtubulewidget.cli import Analysed
     from microtubulewidget.compare.pair import PairResult
     from microtubulewidget.expectations import Expectations
@@ -252,6 +253,21 @@ def provenance(
     return doc.KeyValues(tuple((k, v) for k, v in rows))
 
 
+def _montage_caption(result: FieldResult) -> str:
+    left_out = figures.montage_left_out(result, figures.MONTAGE_REPORT_TILES)
+    caption = (
+        "Every segment cropped from the maximum projection on one grey scale, accepted "
+        "first: centreline coloured by status, with the segment number and its width or "
+        "the reason it was rejected; '(drawn)' marks segments drawn by hand."
+    )
+    if left_out:
+        caption += (
+            f" The last {left_out} segment(s) are left out here; the montage files "
+            "(--montage) show every segment."
+        )
+    return caption
+
+
 def _figure(png: bytes | None, caption: str) -> list[doc.Block]:
     return [] if png is None else [doc.Figure(png, caption)]
 
@@ -307,6 +323,11 @@ def build_field_report(
         *_figure(
             figures.histogram_png(result, done.expectations),
             "Widths of the accepted segments, with the predicted and bead-predicted widths.",
+        ),
+        doc.Heading("Segment montage"),
+        doc.Figure(
+            figures.montage_png(done.volume, result, max_tiles=figures.MONTAGE_REPORT_TILES),
+            _montage_caption(result),
         ),
         doc.Heading("Profiles"),
         *_figure(

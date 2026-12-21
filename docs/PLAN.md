@@ -175,6 +175,9 @@ only the integration is re-verified.
 | SEG-12 | The system shall let the user **include or exclude** segments manually in the GUI, with reason and reviewer recorded, and recompute summaries [as PSF DET-07]. | S | UN-04, UN-11 |
 | SEG-13 | The system shall report the number of candidate, rejected (by reason), and accepted segments and their total accepted length. | M | UN-04, UN-08 |
 | SEG-14 | A field with fewer accepted segments than a minimum (default 15) or less accepted length than a minimum (default 20 µm) shall be reported as NOT EVALUATED for width metrics, with the reason. | M | UN-04 |
+| SEG-15 | The system shall offer several line detectors for the filament mask (Hessian ridge, Frangi, Sato, Meijering, oriented elongated filters, top-hat), optional hysteresis thresholding, and a segmentation test before analysis that previews the mask and candidate segments of the chosen settings and compares the detectors on the open field, so that dim microtubules are found. | S | UN-01, UN-04 |
+| SEG-16 | The system shall let the user add microtubules the segmentation missed by drawing their centrelines; drawn segments are measured and selected like found ones, are marked as drawn by hand, and always give a warning in the result and report. | S | UN-04, UN-11 |
+| SEG-17 | The system shall save the analysis settings (segmentation, selection, measurement) to a file and load them again in the GUI and on the command line, so that analyses can be repeated with the same settings. | S | UN-04, UN-06 |
 
 ### 3.3 Width metrics (MET)
 

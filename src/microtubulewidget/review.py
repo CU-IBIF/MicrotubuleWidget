@@ -21,6 +21,7 @@ from microtubulewidget.analysis import (
     FieldResult,
     SegmentResult,
     field_summaries,
+    manual_warning,
 )
 
 REVIEW_TAG = "(SEG-12)"
@@ -83,8 +84,13 @@ def review(result: FieldResult, decisions: Mapping[int, Decision]) -> FieldResul
         segments, result.settings, result.tube
     )
     kept = [
-        w for w in result.warnings if not w.endswith("(SEG-14)") and not w.endswith(REVIEW_TAG)
+        w
+        for w in result.warnings
+        if not w.endswith(("(SEG-14)", "(SEG-16)")) and not w.endswith(REVIEW_TAG)
     ]
+    drawn = [s for s in segments if s.manual]
+    if drawn:
+        kept.insert(0, manual_warning(drawn))  # its accepted count follows the review
     notes = [f"segment {s.index} {s.review} {REVIEW_TAG}" for s in segments if s.review]
     return replace(
         result,

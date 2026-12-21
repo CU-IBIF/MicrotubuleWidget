@@ -10,14 +10,17 @@ profile (:mod:`microtubulewidget.measure`), which also measures tilt.
 """
 
 from microtubulewidget.segment.centreline import Centreline, fit_centreline
+from microtubulewidget.segment.detectors import DETECTORS, line_response
 from microtubulewidget.segment.graph import SkeletonGraph, skeleton_graph
 from microtubulewidget.segment.ridge import RidgeResult, find_filaments
 
 __all__ = [
+    "DETECTORS",
     "Centreline",
     "RidgeResult",
     "SkeletonGraph",
     "find_filaments",
     "fit_centreline",
+    "line_response",
     "skeleton_graph",
 ]
