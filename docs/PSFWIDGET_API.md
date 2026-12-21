@@ -1,7 +1,7 @@
 # PSFWidget API used by MicrotubuleWidget (T0.2, NFR-13)
 
-**PSFWidget pin:** commit `44e36899` of `main` (version `0.0.1.dev72`),
-supported range `>=0.0.1.dev72,<0.2` (`microtubulewidget.compat`).
+**PSFWidget pin:** commit `9c0f285e` of `main` (version `0.0.1.dev75`),
+supported range `>=0.0.1.dev75,<0.2` (`microtubulewidget.compat`).
 
 Decision D-01: MicrotubuleWidget uses only PSFWidget's public API, which
 PSFWidget defines as the modules listed in its `tools/build_api_docs.py`

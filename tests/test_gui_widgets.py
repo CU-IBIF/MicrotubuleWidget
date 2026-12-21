@@ -22,7 +22,12 @@ if sys.platform.startswith("linux") and not (
 from microtubulewidget.napari.comparison_widget import ComparisonWidget  # noqa: E402
 from microtubulewidget.napari.profile_editor import ProfileEditor  # noqa: E402
 from microtubulewidget.napari.tracking_widget import TrackingWidget  # noqa: E402
-from test_cli import PAIR_METADATA, pair_files  # noqa: E402, F401 - fixture
+from test_cli import (  # noqa: E402
+    ONE_FILE_METADATA,
+    PAIR_METADATA,
+    one_file_pair,  # noqa: F401 - fixture
+    pair_files,  # noqa: F401 - fixture
+)
 from test_profiles import INSTRUMENT, PROFILE  # noqa: E402
 
 
@@ -93,6 +98,52 @@ def test_comparison_widget(
     widget.write_report()
     _wait(qtbot, widget, lambda: "Wrote" in widget.message_label.text())
     assert any(tmp_path.glob("*_pair_report.html"))
+
+
+@pytest.mark.req("UI-02", "CMP-01", "IMP-03")
+def test_comparison_of_two_channels_of_one_file(
+    make_napari_viewer: Any,
+    qtbot: Any,
+    one_file_pair: Path,  # noqa: F811
+    pair_files: dict[str, Path],  # noqa: F811
+) -> None:
+    viewer = make_napari_viewer()
+    widget = ComparisonWidget(viewer)
+    widget.reference_edit.setText(str(one_file_pair))  # no enhanced file: one file holds both
+    widget.profile_edit.setText(str(pair_files["mt"]))
+    widget.open_files()
+    _wait(qtbot, widget, lambda: widget.session.enhanced.stack is not None)
+    assert widget.session.one_file()
+    assert "choose each image's tubulin channel" in widget.message_label.text()
+    assert len(viewer.layers) == 2  # the file's two channels, once
+
+    for side, channel in (("reference", 0), ("enhanced", 1)):
+        widget.side_combo.setCurrentIndex(("reference", "enhanced").index(side))
+        widget.tubulin_combo.setCurrentIndex(widget.tubulin_combo.findData(channel))
+        widget._tubulin_chosen()
+    assert widget.session.reference.opened.roles.tubulin.index == 0
+    assert widget.session.enhanced.opened.roles.tubulin.index == 1
+    args = widget.session.args()
+    assert (args.reference_tubulin, args.enhanced_tubulin) == (0, 1)
+    assert args.reference == args.enhanced
+
+    sides = {"--set": ("reference", "enhanced"), "--enhanced-set": ("enhanced",)}
+    for flag, assignment in zip(ONE_FILE_METADATA[::2], ONE_FILE_METADATA[1::2], strict=True):
+        key, _, value = assignment.partition("=")
+        if key.startswith("channel."):
+            index = int(key.split(".")[1])
+            side_list = [("reference", "enhanced")[index]]
+        else:
+            side_list = list(sides[flag])
+        for side in side_list:
+            widget.set_value(side, key, value)
+    assert "Both images are ready" in widget.problems_label.text()
+    widget.compare()
+    _wait(qtbot, widget, lambda: widget.session.run is not None)
+    assert "Compared: EVALUATED" in widget.message_label.text()
+    lateral = widget.session.run.pair.lateral
+    assert lateral is not None
+    assert lateral.factor > 1.2
 
 
 @pytest.mark.req("UI-03", "TRK-03", "TRK-05")

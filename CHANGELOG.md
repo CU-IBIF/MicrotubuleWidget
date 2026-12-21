@@ -10,6 +10,13 @@
 - The *Analyse* tab sets the minimum segment length, the minimum total length
   and number of segments for an evaluated field, and the minimum bend radius,
   with an option to include curved microtubules (SEG-03, SEG-04, SEG-14).
+- Comparisons of two channels of one file, e.g. an Airyscan file with
+  confocal and Airyscan-processed channels (CMP-01): `mtwidget pair FILE
+  --reference-tubulin N --enhanced-tubulin M`, `analyze_pair(file,
+  reference_tubulin=N, enhanced_tubulin=M)`, and in the comparison widget an
+  empty *Enhanced* field, with each image's tubulin channel chosen in the
+  Metadata tab (or the file's two tubulin channels taken in order).
+- README and manual §2.1: how to upgrade an existing installation.
 - The segment table sorts by any column, ascending or descending, by value.
 - Segment centrelines follow the microtubule through the stack: each is drawn on
   every z plane within half its axial width of its measured depth, at the
@@ -21,9 +28,9 @@
   (`create_worker.<locals>.<lambda>() takes 2 positional arguments but 3 were
   given`) that hid the real error; widgets now start their workers without
   `create_worker`, and the error is shown once.
-- Raw Airyscan CZI files (with an H, phase, axis) still cannot be read; the
-  error now says so and to open the file that ZEN's Airyscan Processing
-  writes (IMP-01).
+- Raw Airyscan CZI files (with an H, phase, axis) open: PSFWidget is pinned to
+  commit `9c0f285e` (`0.0.1.dev75`, now the least supported version), which
+  reads phase H1 and warns that only H1 was read (IMP-01).
 
 ### M6 (documentation, release, validation)
 

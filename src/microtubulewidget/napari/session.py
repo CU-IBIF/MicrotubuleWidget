@@ -683,6 +683,34 @@ class PairSession:
         for side in self.sides().values():
             side.set_profile(profile)
 
+    def one_file(self) -> bool:
+        """Whether both images are channels of one file (and series)."""
+        ref, enh = self.reference.source, self.enhanced.source
+        return ref.path is not None and ref.path == enh.path and ref.series == enh.series
+
+    def split_tubulin(self) -> tuple[int, int] | None:
+        """Give each image of a one-file pair its own tubulin channel, where it is clear.
+
+        When neither image has a tubulin channel yet and the file has two that look
+        like tubulin (an Airyscan file with confocal channels first and the
+        Airyscan-processed ones after), the first is the reference and the second
+        the enhanced image. Returns the channels chosen, or ``None``.
+        """
+        from microtubulewidget.acquisition import tubulin_candidates
+
+        ref, enh = self.reference, self.enhanced
+        if not self.one_file() or ref.stack is None:
+            return None
+        if ref.source.tubulin is not None or enh.source.tubulin is not None:
+            return None
+        candidates = tubulin_candidates(ref.stack.metadata)
+        if len(candidates) != 2:
+            return None
+        first, second = candidates
+        ref.set_role("tubulin", first)
+        enh.set_role("tubulin", second)
+        return first, second
+
     def rules(self) -> list[str]:
         """Pair rules of the profile."""
         opened = self.reference.opened
@@ -720,10 +748,11 @@ class PairSession:
             *ref.source.options("reference"),
             *enh.source.options("enhanced"),
         ]
-        for name in ("tubulin", "nucleus"):
-            value = getattr(ref.source, name)
-            if value is not None:
-                options += [f"--{name}", str(value)]
+        for side, session in (("reference", ref), ("enhanced", enh)):
+            for name in ("tubulin", "nucleus"):
+                value = getattr(session.source, name)
+                if value is not None:
+                    options += [f"--{side}-{name}", str(value)]
         if ref.profile_path is not None:
             options += ["--profile", str(ref.profile_path)]
         if ref.psf_db is not None:

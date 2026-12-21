@@ -21,7 +21,8 @@ def test_installed_psfwidget_is_supported() -> None:
 @pytest.mark.parametrize(
     ("version", "ok"),
     [
-        ("0.0.1.dev72+g44e368997", True),
+        ("0.0.1.dev75+g9c0f285eb", True),
+        ("0.0.1.dev72+g44e368997", False),  # cannot read raw Airyscan (H axis) files
         ("0.0.1.dev90", True),
         ("0.1.0", True),
         ("0.1.5", True),
