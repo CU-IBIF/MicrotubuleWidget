@@ -174,9 +174,9 @@ layers alone [DEF-01].
 ### 4.1 Microtubule analysis [UI-01]
 
 The widget has two panels of numbered tabs, used in order: the top panel
-sets up the analysis (1–3), the bottom panel shows and records the result
-(4–6). Drag the bar between the panels to resize them. After *Open* the top
-panel moves to tab 2, and after *Analyse* the bottom panel shows tab 4.
+sets up the analysis (1–4), the bottom panel shows and records the result
+(5–7). Drag the bar between the panels to resize them. After *Open* the top
+panel moves to tab 2, and after *Analyse* the bottom panel shows tab 5.
 
 **1. File.** Type or *Browse…* for the image file and, optionally, a
 microtubule (or instrument) **profile**, the **raw file** of processed SR data
@@ -197,7 +197,66 @@ column says whether a value came from the file, the profile, or you [IMP-05,
 IMP-06]. Clear a cell to remove the override. The line below the table lists
 what is still missing; *Analyse* is enabled once nothing is.
 
-**3. Analyse.** The selection controls show the profile's values (or the
+**3. Segmentation.** Test the segmentation on this field before analysing,
+so that as many microtubules as possible are found; dim microtubules are the
+usual loss [SEG-15]. The controls show the profile's values (or those of a
+loaded settings file):
+
+- *Line detector* (`line_detector`): how line-like structures are enhanced
+  before thresholding.
+
+  | Detector | Use it when |
+  |---|---|
+  | Hessian ridge (`hessian`, default) | Most images; fast, unbiased in width |
+  | Frangi vesselness (`frangi`) | Spots or nuclear edges are taken for filaments |
+  | Sato line filter (`sato`) | Curved microtubules break up |
+  | Meijering neuriteness (`meijering`) | Thin, faint lines are missed |
+  | Oriented elongated filters (`oriented`) | Dim, fairly straight microtubules are missed in noise |
+  | Top-hat intensity (`tophat`) | Faint microtubules break into pieces |
+
+- *Threshold k* (`threshold_k`): the mask keeps the line response above the
+  median plus k robust standard deviations. Lower it to find dimmer
+  microtubules, at the cost of more noise.
+- *Hysteresis, low k* (`hysteresis_k`): also keep pixels above the lower k
+  where they connect to pixels above the threshold, so that dim stretches of a
+  microtubule stay with its bright ones. Must be below *Threshold k*.
+- *Filter scales* (`ridge_scales`, multiples of the expected sigma),
+  *Background scale* (`background_sigma_um`), *Relative threshold*
+  (`relative_threshold`, keeps neighbours apart), *Minimum object*
+  (`min_object_length_um`), and *Filter length* of the oriented detector
+  (`line_elongation`, in widths).
+
+*Preview* shows what the analysis would start from: the filament mask
+(`segmentation preview: mask`, cyan) and the candidate segments
+(`segmentation preview: segments`, one colour each), with their number and
+total length. *Compare detectors* previews every detector with the same
+threshold and lists, for each, the candidate segments, their length, the mask
+objects, and the masked fraction, longest first; the first is shown. Select a
+row and press *Use selected detector* (or double-click it). More length is
+not always better: check in the preview layers that the extra segments are
+microtubules and not noise or spots.
+
+**Microtubules the segmentation misses** in a poor image can be drawn by hand
+[SEG-16]: *Draw missed microtubules…* adds a `manual segments` layer; click
+along each missed microtubule and double-click to end the path. At *Analyse*,
+each drawn path is measured like a found segment (stations, fits, and the
+same selection rules, so a badly placed path is rejected), replaces any found
+segment it runs along, and is marked "drawn by hand" in the segment table and
+the `manual` column of the segment table file. The result and the report then
+**always** warn: "N segment(s) drawn by hand … the widths depend on the
+user's tracing (SEG-16)". The drawn paths are recorded with the inputs
+(`manual_segments_yx_px`), and `--manual-segments` repeats them (section 6).
+
+**Saving settings** [SEG-17]: *Save settings…* writes every analysis setting
+in use (the profile's, changed by the controls of tabs 3 and 4 and the text
+box) to a TOML file; *Load settings…* reads one back on a later day or for
+another field, and the controls show its values. A loaded file applies on top
+of the profile until another is loaded. The file holds an `[analysis]` table
+in the format of a profile's, so it can also be copied into a profile or given
+to `mtwidget analyze --settings-file`. Results record the settings used and
+the settings file's name and SHA-256.
+
+**4. Analyse.** The selection controls show the profile's values (or the
 defaults without one) and change them for this analysis:
 
 - *Minimum segment length*: shorter segments are rejected as `short`
@@ -221,7 +280,7 @@ polygons on the `exclusion regions` layer first: a region applies to every
 plane, its stations are not measured, and it is recorded with the inputs of
 the result [SEG-11]. Click *Analyse*.
 
-**4. Results and review.** The summary gives the field status, the counts of
+**5. Results and review.** The summary gives the field status, the counts of
 segments by reason (section 7.2), the lateral and axial field widths (mean
 with 95% CI, median, IQR), the corrected width, the expected width, the spec
 checks, and any warnings. The `segments` layer draws every centreline:
@@ -242,13 +301,14 @@ warnings are recomputed at once, and each decision is kept with the segment
 ("excluded by WHO: reason (was STATUS)"). *Undo review* returns to the
 automatic result.
 
-**5. Record and report.** *Record in database* adds the (reviewed) field to
+**6. Record and report.** *Record in database* adds the (reviewed) field to
 the results database of section 9; the same unreviewed file is not recorded
 twice. *Write report* writes the field report (HTML, and PDF or XLSX if
 ticked) to the report folder, with the database's tracking history if a
-database is set (section 10).
+database is set (section 10). *Montage PNG* and *Montage TIFF* also write the
+montage of every segmented microtubule as an image file (section 10).
 
-**6. Review and approval.** Choose a written report, give the meaning of the
+**7. Review and approval.** Choose a written report, give the meaning of the
 signature and an optional comment, and press *Approve* or *Reject*; *Check
 signature* verifies an existing signature (section 12) [QA-02].
 
@@ -354,6 +414,8 @@ bundle_factor = 1.6
 exclude_nucleus = true   # reject segments over nuclei (DAPI role) [SEG-11]
 nucleus_margin_um = 1.0
 min_segments = 15        # any analysis setting; see the settings reference
+line_detector = "hessian"  # hessian, frangi, sato, meijering, oriented, tophat [SEG-15]
+# hysteresis_k = 2.0     # keep dim stretches connected to bright ones
 
 [spec]   # facility-defined; none shipped
 # lateral_width_nm_max = 260         # confocal
@@ -383,6 +445,9 @@ mtwidget pair cells_confocal.czi cells_airyscan.czi --profile lsm980-mt.toml \
 
 # Compare all configurations measured in a period (CMP-06)
 mtwidget compare --db mt.sqlite --since 2027-01-01 --until 2027-01-31 --out reports/
+
+# Repeat an analysis with settings saved in the analysis widget
+mtwidget analyze cells.czi --profile lsm980-mt.toml --settings-file mt-settings.toml
 
 # Use bead results from PSFWidget (read-only)
 mtwidget analyze ... --psf-db qc.sqlite
@@ -437,6 +502,12 @@ saturation on the sum channel (IMP-01, IMP-07).
 `--expected AXIAL,LATERAL` (µm) replaces the theoretical width,
 `--setting KEY=VALUE` changes an analysis setting on top of the profile's
 `[analysis]`, and `--out DIR` / `--overwrite` place the results.
+`--settings-file FILE` applies settings saved in the analysis widget (or any
+file with an `[analysis]` table) on top of the profile; `--setting` still
+changes them [SEG-17]. `--manual-segments FILE` adds microtubules drawn by
+hand: a JSON list of paths of `[y, x]` pixel vertices, or a result's
+`_run.json`, whose recorded paths are then repeated; the result warns of them
+[SEG-16].
 `--psf-db FILE` links a PSFWidget results database and `--bead-window DAYS`
 (default 30) sets how far the bead session may be from the cell image.
 
@@ -666,7 +737,7 @@ rules it broke, and the spec limit.
 
 | Report | Made by | Contents |
 |---|---|---|
-| Field (session) | `analyze --report` | Status; widths against predicted and bead-predicted; counts by reason; spec limits; latest Westgard status (with `--db`); overview with accepted segments green and rejected segments coloured by reason; width histograms; example cross-sections with fits; average profiles against predicted and bead-predicted; field dependence (width against focus depth and distance from the centre); sampling and saturation checks; a sample of the segment table; metadata with origins; provenance [REP-01] |
+| Field (session) | `analyze --report` | Status; widths against predicted and bead-predicted; counts by reason; spec limits; latest Westgard status (with `--db`); overview with accepted segments green and rejected segments coloured by reason; width histograms; segment montage (up to 64 segments, accepted first); example cross-sections with fits; average profiles against predicted and bead-predicted; field dependence (width against focus depth and distance from the centre); sampling and saturation checks; a sample of the segment table; metadata with origins; provenance [REP-01] |
 | Pair | `pair --report` | Status; improvement factors with CIs and tests; spec limits; registration; both images with matched segments; per-segment ratio plot; bleaching check; theory; matched segments; provenance [REP-02] |
 | Trend | `report trend` | Per configuration and pair configuration: latest status of each tracked metric, every warning and rejection, events, Levey-Jennings charts, fading-slide warning [REP-03] |
 | Comparison | `report comparison` | All configurations of a period side by side with predicted and bead-predicted widths; pair improvements [CMP-06] |
@@ -687,6 +758,16 @@ letter` or `a4`), built with PSFWidget's report styling; `--facility`,
 overall status (PASS, WARNING, FAIL, or NOT EVALUATED) and its provenance:
 versions, settings, profile hashes, source names and hashes, operator, and
 time [REP-06]. `report` writes HTML unless `--report` says otherwise.
+
+**Segment montage.** The field report shows every segment as a tile cropped
+from the maximum projection on the field's grey scale, accepted segments
+first: the centreline coloured by status, the segment number, and its width
+(accepted) or the reason it was rejected; "(drawn)" marks segments drawn by
+hand. It shows at a glance which microtubules were measured and why the
+others were not. `--montage png,tif` (or *Montage PNG* / *Montage TIFF* in the
+analysis widget) also writes it as image files beside the report,
+`<report name>_montage.png` and `.tif` (RGB), with every segment; `pair`
+writes one per image (`_reference_montage`, `_enhanced_montage`) [REP-01].
 
 `--xlsx` writes a workbook beside the report: for a field the sheets Field,
 Segments, Stations, Profiles, and Inputs; for a pair Pair (matched

@@ -10,6 +10,8 @@
   centre of the field.
 * Pair: both projections with the matched segments, and the per-segment
   ratio plot.
+* Montage: one tile per segment, cropped from the projection, with its
+  centreline, number, width or reason (REP-01, SEG-13).
 
 Needs matplotlib (``pip install "microtubulewidget[charts]"``). The style
 (colours, surface) is PSFWidget's (REP-07).
@@ -153,6 +155,104 @@ def overview_png(volume: NDArray[Any], result: FieldResult) -> bytes:
     ax.set_xlabel("x (pixels)", fontsize=8)
     ax.set_ylabel("y (pixels)", fontsize=8)
     return _png(figure)
+
+
+MONTAGE_COLUMNS = 8
+MONTAGE_PAD_UM = 1.0
+"""Margin around each segment in its montage tile."""
+MONTAGE_REPORT_TILES = 64
+"""Most tiles in the report's montage; the montage files hold every segment."""
+
+
+def montage_order(result: FieldResult) -> list[SegmentResult]:
+    """Segments in montage order: accepted first, then rejected, each by number."""
+    return sorted(result.segments, key=lambda s: (not s.accepted, s.index))
+
+
+def _montage_figure(
+    volume: NDArray[Any], result: FieldResult, max_tiles: int | None
+) -> tuple[Any, int]:
+    """Return the montage figure and the number of segments it leaves out."""
+    image, low, high = _projection(volume)
+    segments = montage_order(result)
+    left_out = 0
+    if max_tiles is not None and len(segments) > max_tiles:
+        left_out = len(segments) - max_tiles
+        segments = segments[:max_tiles]
+    columns = max(1, min(MONTAGE_COLUMNS, len(segments)))
+    rows = max(1, math.ceil(len(segments) / columns))
+    tile = 1.3
+    figure, _ = _figure(tile * columns, tile * rows + 0.3, 1)
+    figure.clear()
+    colours = reason_colours()
+    pad = MONTAGE_PAD_UM / result.voxel_size_um[1]
+    if not segments:
+        ax = figure.add_subplot(1, 1, 1)
+        ax.axis("off")
+        ax.text(0.5, 0.5, "No segments", ha="center", va="center", color=INK_MUTED)
+        return figure, 0
+    for number, segment in enumerate(segments):
+        ax = figure.add_subplot(rows, columns, number + 1)
+        yx = _centre_px(segment, result.voxel_size_um)
+        y0, x0 = yx.min(axis=0)
+        y1, x1 = yx.max(axis=0)
+        side = max(y1 - y0, x1 - x0) + 2 * pad
+        cy, cx = (y0 + y1) / 2, (x0 + x1) / 2
+        top = int(max(0, math.floor(cy - side / 2)))
+        left = int(max(0, math.floor(cx - side / 2)))
+        bottom = int(min(image.shape[0], math.ceil(cy + side / 2)))
+        right = int(min(image.shape[1], math.ceil(cx + side / 2)))
+        crop = image[top:bottom, left:right]
+        ax.imshow(crop, cmap="gray", vmin=low, vmax=high, interpolation="nearest")
+        colour = colours[segment.status]
+        ax.plot(yx[:, 1] - left, yx[:, 0] - top, color=colour, linewidth=0.8, alpha=0.8)
+        width = segment.measurement.lateral_fwhm_nm
+        detail = (
+            f"{width:.0f} nm"
+            if segment.accepted and math.isfinite(width)
+            else segment.status.replace("_", " ")
+        )
+        mark = " (drawn)" if segment.manual else ""
+        ax.set_title(f"{segment.index}{mark}: {detail}", fontsize=6, color=colour, pad=2)
+        ax.set_xticks([])
+        ax.set_yticks([])
+        for spine in ax.spines.values():
+            spine.set_color(colour)
+            spine.set_linewidth(1.2 if segment.accepted else 0.6)
+    return figure, left_out
+
+
+def montage_png(
+    volume: NDArray[Any], result: FieldResult, *, max_tiles: int | None = None, dpi: int = 130
+) -> bytes:
+    """Montage of the segmented microtubules: one tile per segment (accepted first).
+
+    Each tile is a square crop of the maximum projection around the segment, on
+    the field's common grey scale, with the centreline coloured by status (green
+    accepted, rejected by reason) and the segment's number and width or reason;
+    drawn segments say so. ``max_tiles`` limits the tiles (accepted first).
+    """
+    figure, _ = _montage_figure(volume, result, max_tiles)
+    return _png(figure, dpi)
+
+
+def montage_image(
+    volume: NDArray[Any], result: FieldResult, *, max_tiles: int | None = None, dpi: int = 200
+) -> NDArray[np.uint8]:
+    """Return the montage of :func:`montage_png` as an RGB image ``(y, x, 3)``, for a TIFF."""
+    figure, _ = _montage_figure(volume, result, max_tiles)
+    figure.set_dpi(dpi)
+    canvas = figure.canvas
+    canvas.draw()
+    rgba = np.asarray(canvas.buffer_rgba())
+    return np.ascontiguousarray(rgba[..., :3], dtype=np.uint8)
+
+
+def montage_left_out(result: FieldResult, max_tiles: int | None) -> int:
+    """Return how many segments a montage of at most ``max_tiles`` leaves out."""
+    if max_tiles is None:
+        return 0
+    return max(0, len(result.segments) - max_tiles)
 
 
 def _reference_lines(

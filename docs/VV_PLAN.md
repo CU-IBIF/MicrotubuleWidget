@@ -147,6 +147,9 @@ Legend: **U** = Unit, **I** = Integration, **S** = System, **V** = Validation, *
 | SEG-12 | I, S | Review tests (Qt-free session); GUI script |
 | SEG-13 | U, I | Counts by reason equal SYN-DEF ground truth |
 | SEG-14 | U, I | Minimum count/length tests; NOT EVALUATED status |
+| SEG-15 | U, I | Detector tests on SYN-DEF (dim filaments found); preview and comparison tests; GUI test |
+| SEG-16 | U, I | Drawn segments measured, marked, and warned of; GUI test |
+| SEG-17 | U, I | Settings file round trip; CLI and GUI load tests |
 | MET-01 | U, V | Fit Monte Carlo; SYN-MT accuracy (NFR-01); VAL-01 |
 | MET-02 | U, V | Fit Monte Carlo; SYN-MT axial accuracy; VAL-01 |
 | MET-03 | U | 2D cross-section fit tests |

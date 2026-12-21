@@ -11,6 +11,8 @@ Exit codes follow PSFWidget: 0 success, 1 not ready (missing metadata),
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
 import sys
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
@@ -116,6 +118,18 @@ def _add_analysis_options(command: argparse.ArgumentParser) -> None:
         help="change an analysis setting, e.g. --setting min_snr=8; may be repeated",
     )
     command.add_argument(
+        "--settings-file",
+        metavar="FILE",
+        help="analysis settings saved by the analysis widget (or a profile's [analysis]), "
+        "applied on top of the profile; --setting still changes them (SEG-17)",
+    )
+    command.add_argument(
+        "--manual-segments",
+        metavar="FILE",
+        help="JSON list of microtubule centrelines drawn by hand, each a list of [y, x] "
+        "pixel vertices, measured as segments and marked in the result (SEG-16)",
+    )
+    command.add_argument(
         "--psf-db",
         help="PSFWidget results database, read-only, for bead-predicted widths (THE-03)",
     )
@@ -154,6 +168,12 @@ def add_report_options(command: argparse.ArgumentParser, *, workbook: bool = Tru
     )
     if workbook:
         command.add_argument("--xlsx", action="store_true", help="also write an Excel workbook")
+        command.add_argument(
+            "--montage",
+            metavar="FORMATS",
+            help="also write a montage image of the segmented microtubules: png, tif, or "
+            "png,tif (REP-01)",
+        )
     command.add_argument(
         "--report-template",
         metavar="TEMPLATE",
@@ -169,11 +189,12 @@ def report_options(args: argparse.Namespace) -> Any:
     """Return the report options of the command line."""
     from psfwidget.report.document import Branding
 
-    from microtubulewidget.report.publish import ReportOptions, parse_formats
+    from microtubulewidget.report.publish import ReportOptions, parse_formats, parse_montage
 
     return ReportOptions(
         formats=parse_formats(args.report),
         xlsx=bool(getattr(args, "xlsx", False)),
+        montage=parse_montage(getattr(args, "montage", None)),
         page_size=args.page_size,
         template=args.report_template,
         branding=Branding(
@@ -331,6 +352,43 @@ def parse_settings(
     return AnalysisSettings.from_dict({**current, **values})
 
 
+def _file_record(path: str) -> dict[str, str]:
+    data = Path(path).read_bytes()
+    return {"file": Path(path).name, "sha256": hashlib.sha256(data).hexdigest()}
+
+
+def read_manual_segments(path: str | None) -> list[list[list[float]]]:
+    """Read centrelines drawn by hand from a JSON file (SEG-16).
+
+    The file holds a list of paths, each a list of ``[y, x]`` pixel vertices, as
+    recorded in a result's inputs (``manual_segments_yx_px``); a JSON object with
+    that key (a result's ``inputs``) also works.
+    """
+    if not path:
+        return []
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    if isinstance(data, dict):
+        data = data.get(
+            "manual_segments_yx_px", data.get("inputs", {}).get("manual_segments_yx_px")
+        )
+    if not isinstance(data, list) or not all(
+        isinstance(p, list) and len(p) >= 2 and all(len(v) >= 2 for v in p) for p in data
+    ):
+        raise ValueError(f"{Path(path).name}: expected a list of paths of [y, x] vertices")
+    return [[[float(v[-2]), float(v[-1])] for v in p] for p in data]
+
+
+def settings_of(args: argparse.Namespace, profile: MicrotubuleProfile | None) -> AnalysisSettings:
+    """Return the analysis settings: the profile's, then a settings file's, then --setting."""
+    from microtubulewidget.settings import load_settings
+
+    base = profile.settings if profile else None
+    path = getattr(args, "settings_file", None)
+    if path:
+        base = load_settings(path, base)
+    return parse_settings(args.settings, base)
+
+
 def _convert(key: str, text: str, default: Any) -> Any:
     try:
         if isinstance(default, bool):
@@ -341,6 +399,8 @@ def _convert(key: str, text: str, default: Any) -> Any:
             return int(text)
         if isinstance(default, list):
             return [float(v) for v in text.split(",") if v.strip()]
+        if isinstance(default, str):
+            return text
         if text.lower() in {"none", ""}:
             return None
         return float(text)
@@ -643,16 +703,21 @@ class Analysed:
 
 
 def analyse(
-    args: argparse.Namespace, regions: Sequence[Sequence[Sequence[float]]] = ()
+    args: argparse.Namespace,
+    regions: Sequence[Sequence[Sequence[float]]] = (),
+    manual: Sequence[Sequence[Sequence[float]]] = (),
 ) -> Analysed | int:
     """Open, check, and analyse one field; an exit code if it is not ready.
 
     ``regions`` are polygons with ``(y, x)`` pixel vertices not to measure, as drawn
-    in the GUI (SEG-11); they are recorded with the inputs.
+    in the GUI (SEG-11); ``manual`` are centrelines of microtubules drawn by hand,
+    with ``(y, x)`` pixel vertices (SEG-16), added to those of ``--manual-segments``.
+    Both are recorded with the inputs.
     """
     expected = parse_expected(args.expected) if args.expected else None
+    manual = [*read_manual_segments(getattr(args, "manual_segments", None)), *manual]
     opened = open_field(args)
-    settings = parse_settings(args.settings, opened.profile.settings if opened.profile else None)
+    settings = settings_of(args, opened.profile)
     stack = opened.stack
     problems = analysis_problems(list(stack.problems()), opened.roles.tubulin.index)
     if problems:
@@ -702,6 +767,7 @@ def analyse(
         tube=tube,
         nominal_saturation=saturation_level(stack),
         saturated_voxels=raw_voxels,
+        manual_paths=[np.asarray(path, dtype=np.float64) for path in manual],
     )
     note = saturation_note(opened.processing, raw_voxels is not None)
     extra = [*opened.warnings, *([note] if note else [])]
@@ -733,6 +799,12 @@ def analyse(
         inputs["excluded_regions_yx_px"] = [
             [[round(float(v), 2) for v in vertex] for vertex in polygon] for polygon in regions
         ]
+    if manual:
+        inputs["manual_segments_yx_px"] = [
+            [[round(float(v), 2) for v in vertex] for vertex in path] for path in manual
+        ]
+    if getattr(args, "settings_file", None):
+        inputs["settings_file"] = _file_record(args.settings_file)
     stem = f"{Path(args.path).stem}_s{args.series}_c{channel}"
     notes = tuple(theory_notes)
     expectations = _expectations(args, opened, result, theory, tube, theory_notes)

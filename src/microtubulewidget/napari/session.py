@@ -226,6 +226,10 @@ class FieldSession:
         self.decisions: dict[int, Decision] = {}
         self.regions: list[list[list[float]]] = []
         """Polygons not to measure, with ``(y, x)`` pixel vertices (SEG-11)."""
+        self.manual: list[list[list[float]]] = []
+        """Centrelines drawn by hand, with ``(y, x)`` pixel vertices (SEG-16)."""
+        self.settings_file: Path | None = None
+        """Saved analysis settings applied on top of the profile (SEG-17)."""
         self.session_id: int | None = None
         self.reports: list[Path] = []
         """Report files written in this session, newest last."""
@@ -249,6 +253,8 @@ class FieldSession:
             options += ["--raw", str(self.raw), "--raw-series", str(self.raw_series)]
         if self.psf_db is not None:
             options += ["--psf-db", str(self.psf_db)]
+        if self.settings_file is not None:
+            options += ["--settings-file", str(self.settings_file)]
         options += [part for k, v in self.settings.items() for part in ("--setting", f"{k}={v}")]
         if not self.compute_hash:
             options.append("--no-hash")
@@ -270,17 +276,48 @@ class FieldSession:
         self.source.series = series
         self.raw = None
         self.regions = []
+        self.manual = []
         if profile is not None:
             self.profile_path = Path(profile)
         self.compute_hash = compute_hash
         return self.reload()
 
     def base_settings(self) -> AnalysisSettings:
-        """Return the analysis settings of the profile, or the defaults without one."""
+        """Return the settings before overrides: profile (or defaults), then settings file."""
         from microtubulewidget.cli import _load_profiles
+        from microtubulewidget.settings import load_settings
 
         profile, _ = _load_profiles(None if self.profile_path is None else str(self.profile_path))
-        return AnalysisSettings() if profile is None else profile.settings
+        base = AnalysisSettings() if profile is None else profile.settings
+        if self.settings_file is not None:
+            base = load_settings(self.settings_file, base)
+        return base
+
+    def load_settings(self, path: str | Path | None) -> AnalysisSettings:
+        """Use (or, with ``None``, stop using) a saved settings file (SEG-17).
+
+        Overrides made before are dropped: the file's settings apply as they are.
+        Returns the settings before overrides.
+
+        Raises
+        ------
+        ValueError
+            If the file is not a valid settings file.
+        """
+        from microtubulewidget.settings import load_settings
+
+        if path is not None:
+            load_settings(path)  # check it first
+        self.settings_file = None if path is None else Path(path)
+        self.settings = {}
+        return self.base_settings()
+
+    def save_settings(self, path: str | Path) -> Path:
+        """Save the settings an analysis would use now to a file (SEG-17)."""
+        from microtubulewidget.settings import save_settings
+
+        note = f"Saved from {self.path.name}." if self.path is not None else ""
+        return save_settings(self.analysis_settings(), path, note=note)
 
     def set_profile(self, profile: str | Path | None) -> None:
         """Use (or, with ``None``, stop using) a microtubule or instrument profile."""
@@ -398,7 +435,7 @@ class FieldSession:
             raise ValueError("not ready for analysis: " + "; ".join(problems))
         messages = StringIO()
         with redirect_stderr(messages):
-            done = analyse(self.args(), self.regions)
+            done = analyse(self.args(), self.regions, self.manual)
         if isinstance(done, int):
             raise ValueError(messages.getvalue().strip() or "not ready for analysis")
         self.opened, self.stack = done.opened, done.opened.stack
@@ -420,6 +457,71 @@ class FieldSession:
                 kept.append(vertices[:, -2:].tolist())
         self.regions = kept
         return len(kept)
+
+    def set_manual(self, paths: Any) -> int:
+        """Set the centrelines drawn by hand from paths in pixels, ``(..., y, x)`` (SEG-16).
+
+        Only the last two coordinates of each vertex are used. Returns the number of
+        paths kept (two vertices or more).
+        """
+        kept = []
+        for path in paths:
+            vertices = np.asarray(path, dtype=np.float64)
+            if vertices.ndim == 2 and vertices.shape[1] >= 2 and len(vertices) >= 2:
+                kept.append(vertices[:, -2:].tolist())
+        self.manual = kept
+        return len(kept)
+
+    def analysis_settings(self) -> AnalysisSettings:
+        """Return the settings an analysis would use: profile, settings file, overrides."""
+        from microtubulewidget.cli import parse_settings
+
+        return parse_settings([f"{k}={v}" for k, v in self.settings.items()], self.base_settings())
+
+    def expected_width_um(self) -> tuple[float, float]:
+        """Return the expected width ``(axial, lateral)`` in µm the analysis would use."""
+        from microtubulewidget.cli import channel_theory_of, parse_expected, theory_width_um
+        from microtubulewidget.theory.tube import TubeModel
+
+        if self.opened is None:
+            raise ValueError(self.role_error or "open a file first")
+        args = self.args()
+        if args.expected:
+            return parse_expected(args.expected)
+        profile = self.opened.profile
+        tube = profile.sample.tube if profile else TubeModel()
+        theory = channel_theory_of(self.opened.stack, self.opened.roles.tubulin.index)
+        return theory_width_um(theory, tube)
+
+    def preview_segmentation(self, *, compare: bool = False) -> Any:
+        """Preview the segmentation of the tubulin channel with the current settings (SEG-15).
+
+        Returns a :class:`microtubulewidget.analysis.SegmentationPreview`, or with
+        ``compare`` one per line detector, by name. Drawn regions are left out.
+
+        Raises
+        ------
+        ValueError
+            If the field is not ready (no tubulin channel, or values the expected
+            width needs are missing).
+        """
+        from microtubulewidget.analysis import compare_detectors, preview_segmentation
+        from microtubulewidget.segment.masks import region_mask
+
+        problems = self.problems()
+        if problems:
+            raise ValueError("not ready: " + "; ".join(problems))
+        assert self.opened is not None
+        stack = self.opened.stack
+        volume = np.asarray(stack.channel(self.opened.roles.tubulin.index))
+        voxel = tuple(float(v) for v in stack.voxel_size_um)
+        voxel3 = (voxel[0], voxel[1], voxel[2])
+        expected = self.expected_width_um()
+        settings = self.analysis_settings()
+        exclude = region_mask(volume.shape[-2:], self.regions) if self.regions else None
+        if compare:
+            return compare_detectors(volume, voxel3, expected, settings, exclude=exclude)
+        return preview_segmentation(volume, voxel3, expected, settings, exclude=exclude)
 
     def decide(self, segment: int, *, accept: bool, reason: str, reviewer: str) -> Any:
         """Include or exclude a segment by hand and recompute the field (SEG-12).
@@ -535,7 +637,7 @@ class FieldSession:
                 _fmt(s.measurement.lateral_fwhm_nm),
                 _fmt(s.measurement.axial_fwhm_nm),
                 _fmt(s.length_um, 1),
-                s.review,
+                s.review or ("drawn by hand" if s.manual else ""),
             )
             for s in self.done.result.segments
         ]
@@ -595,11 +697,15 @@ class FieldSession:
         formats: Collection[str],
         *,
         xlsx: bool = False,
+        montage: Collection[str] = (),
         database: str | Path | None = None,
         operator: str | None = None,
         page_size: str = "letter",
     ) -> list[Path]:
-        """Write the field report (and, with ``database``, its tracking status)."""
+        """Write the field report (and, with ``database``, its tracking status).
+
+        ``montage`` asks for montage image files of the segments: ``png``, ``tif``.
+        """
         from microtubulewidget.cli import _tracking_rows
         from microtubulewidget.report.publish import ReportOptions, publish_field
         from microtubulewidget.tracking.store import ResultsStore, user_name
@@ -610,7 +716,12 @@ class FieldSession:
         if database is not None and self.session_id is not None:
             with ResultsStore(database, create=False) as store:
                 tracking, severity = _tracking_rows(store, done)
-        options = ReportOptions(formats=frozenset(formats), xlsx=xlsx, page_size=page_size)
+        options = ReportOptions(
+            formats=frozenset(formats),
+            xlsx=xlsx,
+            montage=frozenset(montage),
+            page_size=page_size,
+        )
         written = publish_field(
             done,
             Path(folder),
