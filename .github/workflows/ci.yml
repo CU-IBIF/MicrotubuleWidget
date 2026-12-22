@@ -1,5 +1,9 @@
 name: CI
 
+# For now the Linux tests run only when this workflow is started by hand
+# (Actions > CI > Run workflow), to save Actions minutes. To bring them back,
+# list ubuntu-latest in each matrix again and remove the "if" of the Linux jobs.
+
 on:
   push:
     branches: [main]
@@ -56,7 +60,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]  # NFR-06
+        os: ${{ github.event_name == 'workflow_dispatch' && fromJSON('["ubuntu-latest", "windows-latest", "macos-latest"]') || fromJSON('["windows-latest", "macos-latest"]') }}  # NFR-06
         python: ["3.12", "3.13", "3.14"]
     steps:
       - uses: actions/checkout@v7
@@ -81,6 +85,7 @@ jobs:
   gui:
     # UI-01 … UI-06 with napari and Qt on a virtual display (VV_PLAN §2.2).
     name: GUI (napari, ubuntu, py3.13)
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -106,6 +111,7 @@ jobs:
   psfwidget-latest:
     # NFR-13, VV_PLAN §2.2: warns of upstream changes; not a gate.
     name: Against PSFWidget main (report only)
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     continue-on-error: true
     steps:

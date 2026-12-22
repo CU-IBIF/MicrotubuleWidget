@@ -8,7 +8,7 @@ PSFWidget's checklist; the differences are the PSFWidget pin and PyPI.
 
 - [ ] All milestone tasks for the release are done or explicitly deferred in `docs/STATUS.md`.
 - [ ] No open `anomaly` issue of severity Critical or Major, or a signed risk acceptance for each (VV_PLAN §6).
-- [ ] CI is green on `main`: lint, types, traceability, licences, API reference, packages, tests on Windows, macOS, and Linux (Python 3.12–3.14), and GUI.
+- [ ] CI is green on `main`: lint, types, traceability, licences, API reference, packages, tests on Windows, macOS, and Linux (Python 3.12–3.14), and GUI. For now, Linux and GUI tests run only when the *CI* workflow is started by hand.
 - [ ] Validation records for this release are complete and signed (VV_PLAN §7; `docs/validation/`).
 - [ ] Changes to how any **tracked metric** is computed (widths, corrected widths, improvement factors, ratios to predictions) are listed in `CHANGELOG.md` with their expected effect on Levey-Jennings charts (VV_PLAN §8).
 - [ ] **PSFWidget:** the pinned commit in `pyproject.toml` (or, once PSFWidget is released, the version range) is the one the validation used; `SUPPORTED` in `microtubulewidget/compat.py` covers it; `docs/PSFWIDGET_API.md` names the pin. The report-only CI job against PSFWidget `main` shows any coming break.

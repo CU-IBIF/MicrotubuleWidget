@@ -2,7 +2,7 @@
 
 **Purpose:** verify the napari GUI by hand on each supported platform
 (UI-01 … UI-06, SEG-11, SEG-12, QA-02, NFR-06), and give the scripted tasks of
-the usability study (VAL-08, part B). CI runs automated GUI tests on Linux
+the usability study (VAL-08, part B). CI, when started by hand, runs automated GUI tests on Linux
 only; this script covers Windows 10/11 and macOS, coexistence with PSFWidget,
 and the look and feel that automated tests cannot judge.
 
