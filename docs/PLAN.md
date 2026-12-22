@@ -127,7 +127,7 @@ shall do to meet them. Each requirement traces to at least one need
 | UN-06 | Use it **like PSFWidget**: same interface, profiles, reports, database, approvals; little new training. | All |
 | UN-07 | Know whether the cell result is **consistent with the bead PSF** of the same configuration, to separate instrument faults from sample or processing effects. | Engineer, facility manager |
 | UN-08 | Produce **shareable reports** that a non-expert understands (status, figures, provenance). | Facility manager, QA |
-| UN-09 | Run **unattended** on acquisition PCs without disturbing acquisitions. | Administrator |
+| UN-09 | Run **unattended** on an analysis workstation away from the microscopes, without disturbing acquisitions or blocking access to an instrument. | Administrator |
 | UN-10 | Have a **standard acquisition procedure** so results are comparable between days, operators, and instruments. | Facility manager |
 | UN-11 | Keep **GLP-conformant records** (attributable, auditable, approved), as PSFWidget does. | QA reviewer |
 
@@ -286,7 +286,7 @@ resolution (if enabled).
 | NFR-09 | **Usability:** a PSFWidget user can complete a session analysis in ≤ 10 minutes and a pair analysis in ≤ 15 minutes with the quick start. | S | UN-06 |
 | NFR-10 | **Maintainability:** ≥ 85% line coverage of the core package, typed public API, documented modules. | S | UN-06 |
 | NFR-11 | **Licensing:** all dependencies compatible with MIT; GPL dependencies flagged before adoption. | M | — |
-| NFR-12 | **Deployment:** runs on each acquisition PC with its own local database; only reports, exports, status files, and backups go to network folders; a database on a network share is refused [PSF NFR-11]. | M | UN-09 |
+| NFR-12 | **Deployment:** runs on an analysis workstation away from the microscopes, with a local database that can hold all instruments; acquisition PCs only save images and need no installation; only reports, exports, status files, and backups go to network folders; a database on a network share is refused [PSF NFR-11]. | M | UN-09 |
 | NFR-13 | **Compatibility with PSFWidget:** both plugins install in the same environment; MicrotubuleWidget declares a compatible PSFWidget version range, records the version used, and fails its self-test if an incompatible version is installed. | M | UN-06, UN-07 |
 
 ### 3.11 Quality assurance for GLP conformance (QA)
