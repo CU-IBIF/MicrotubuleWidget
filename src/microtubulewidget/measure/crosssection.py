@@ -201,7 +201,8 @@ def _pixel_lookup(
     index = np.rint(yx_um / pixel_um).astype(np.int64)
     iy = np.clip(index[..., 0], 0, image.shape[0] - 1)
     ix = np.clip(index[..., 1], 0, image.shape[1] - 1)
-    return image[iy, ix]
+    values: NDArray[np.generic] = image[iy, ix]
+    return values
 
 
 def _passes(fit: ProfileFit, expected: float, settings: AnalysisSettings) -> bool:

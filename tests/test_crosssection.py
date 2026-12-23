@@ -72,7 +72,8 @@ def test_noise_free_widths_at_stations(angle: float) -> None:
     t = np.radians(angle)
     centre = np.array([2.5, 2.5])
     direction = np.array([np.sin(t), np.cos(t)])
-    volume = stack([line(tuple(centre - 2 * direction), tuple(centre + 2 * direction))], seed=None)
+    (y0, x0), (y1, x1) = (centre - 2 * direction).tolist(), (centre + 2 * direction).tolist()
+    volume = stack([line((y0, x0), (y1, x1))], seed=None)
     context, graph = context_for(volume)
     assert len(graph.segments) == 1
     # A centreline on the true line: widths are those of the image, not of skeleton errors.
