@@ -27,6 +27,9 @@
   `montage_image`.
 
 ### Changed
+- Deployment: MicrotubuleWidget runs on an analysis workstation away from the
+  microscopes instead of on each acquisition PC (UN-09, NFR-12; facility
+  decision of 2026-12-22). The analysis is unchanged.
 - The analysis widget has two panels of tabs: 1–3 (file, metadata, analyse)
   above and 4–6 (results, record, approval) below (UI-01). The comparison
   widget has the same panels: 1–3 (images, metadata, compare) above and 4–5
