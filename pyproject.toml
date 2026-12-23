@@ -26,13 +26,18 @@ classifiers = [
 # automation (docs/PLAN.md D-01). It has no release yet, so it is pinned to a
 # commit of its main branch; the compatible version range is checked at run
 # time (NFR-13, microtubulewidget.compat). Replace the pin with a version
-# range once PSFWidget is released.
+# range once PSFWidget is released. The file-format libraries are PSFWidget's
+# too, with its version limits; microtubulewidget.light reads laser power with them.
 dependencies = [
+    "czifile>=2026.4.11",
+    "liffile>=2026.4.11",
+    "nd2>=0.10.4",
     "numpy>=2.1",
     "packaging>=23.0",
     "psfwidget @ git+https://github.com/CU-IBIF/PSFWidget.git@9c0f285eb97198ddd4e79c3c6397825361b3ff30",
     "scikit-image>=0.24",
     "scipy>=1.13",
+    "tifffile>=2026.3.3",
 ]
 
 [project.scripts]

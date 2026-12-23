@@ -133,6 +133,7 @@ Legend: **U** = Unit, **I** = Integration, **S** = System, **V** = Validation, *
 | IMP-09 | U, I | Profile schema validation; reference to PSFWidget profile; hashes recorded |
 | IMP-10 | I, S | Reader claims each extension; drag and drop (GUI script) |
 | IMP-11 | I, S | Tiled analysis equals whole-image analysis on SYN-MT; memory cap test |
+| IMP-12 | U, I | Per-format parsing tests, ambiguous and missing values left blank; database, report, and export round trip; database written before the values were stored; GOLD-MT metadata fixtures |
 | SEG-01 | U, I | Ridge filter and threshold tests; SYN-MT recall |
 | SEG-02 | U | Skeleton graph tests; centreline error on synthetic lines |
 | SEG-03 | U, I, V | Filter threshold tests; SYN-DEF (NFR-02); VAL-02 |

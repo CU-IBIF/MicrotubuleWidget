@@ -532,10 +532,32 @@ and reported as pass or fail [THE-04]; without limits the spec status is
 
 **Output files.** `<stem>_segments.csv`, `_stations.csv`, `_field.csv`
 (with `predicted_nm`, `ratio_predicted`, `bead_predicted_nm`, `ratio_bead`,
-and `spec_status` for each metric), `_centrelines.csv`, `_profiles.csv`
+`spec_status`, and the light settings below for each metric), `_centrelines.csv`, `_profiles.csv`
 (the measured average lateral profile, its fit, the predicted and the
 bead-predicted profiles, for plotting [THE-05]), and `_run.json`, whose
 `expectations` key holds the prediction, the bead session, and the checks.
+
+**Exposure and laser power** [IMP-12]. The tubulin channel's light settings
+are stored with every result and shown by `mtwidget info`, in the reports, and
+in the exports, under the names `exposure_ms`, `dwell_us`, `accumulation`,
+`detector_gain`, and `laser_power`:
+
+| File | Exposure | Laser power |
+|---|---|---|
+| ND2, and OME-TIFF exported by NIS-Elements | Camera exposure, or dwell time | `Power` of the laser line that is on for the channel; not found in AX/AX R files |
+| CZI | Dwell time; camera exposure is not read | Intensity of the channel's laser line, where ZEN gives it in % |
+| LIF | Dwell time and accumulation | Intensity of the channel's laser line (%) |
+| Other OME-TIFF | Exposure time of the planes | 100% less the attenuation of the channel's light source |
+| Other TIFF | — | — |
+
+Laser power is the setting shown by the instrument's software, not the power
+at the sample, so compare it only on one instrument. A value stays blank ("not
+recorded" in reports) when the file does not state it or leaves open which
+value belongs to the channel; it is never estimated. Detector gain is not read
+from files. Enter a missing value with `--set`, for example
+`--set channel.1.laser_power=2`, in the metadata table, or in the instrument
+profile; its origin is then `user` or `profile`. Results recorded by earlier
+versions stay blank.
 
 **Pairs.** `mtwidget pair REFERENCE ENHANCED` analyses both images as
 `analyze` does (each writes its own outputs) and compares them (§8). Both
@@ -584,7 +606,7 @@ threshold, dilated by `nucleus_margin_um`, default 1 µm) are rejected as
 | Lateral / axial width | Median station FWHM (nm) and FWHM of the aligned average profile, each ± SE |
 | Corrected width | Width with the labelled-microtubule size removed (METHOD §2), with the method |
 | Peak, background, SNR, SBR | From the cross-sections |
-| Integrated intensity | Area of the lateral cross-section (used for the bundle test); per ms if exposure is known |
+| Integrated intensity | Area of the lateral cross-section (used for the bundle test), in counts; not divided by the exposure |
 | Tilt, depth | Inclination to the focal plane; height above the lowest filaments |
 | Fit quality | Median R², fraction of stations accepted |
 
@@ -737,8 +759,8 @@ rules it broke, and the spec limit.
 
 | Report | Made by | Contents |
 |---|---|---|
-| Field (session) | `analyze --report` | Status; widths against predicted and bead-predicted; counts by reason; spec limits; latest Westgard status (with `--db`); overview with accepted segments green and rejected segments coloured by reason; width histograms; segment montage (up to 64 segments, accepted first); example cross-sections with fits; average profiles against predicted and bead-predicted; field dependence (width against focus depth and distance from the centre); sampling and saturation checks; a sample of the segment table; metadata with origins; provenance [REP-01] |
-| Pair | `pair --report` | Status; improvement factors with CIs and tests; spec limits; registration; both images with matched segments; per-segment ratio plot; bleaching check; theory; matched segments; provenance [REP-02] |
+| Field (session) | `analyze --report` | Status; widths against predicted and bead-predicted; counts by reason; spec limits; latest Westgard status (with `--db`); overview with accepted segments green and rejected segments coloured by reason; width histograms; segment montage (up to 64 segments, accepted first); example cross-sections with fits; average profiles against predicted and bead-predicted; field dependence (width against focus depth and distance from the centre); sampling and saturation checks; exposure and laser power; a sample of the segment table; metadata with origins; provenance [REP-01] |
+| Pair | `pair --report` | Status; improvement factors with CIs and tests; spec limits; registration; both images with matched segments; per-segment ratio plot; bleaching check; exposure and laser power of both images; theory; matched segments; provenance [REP-02] |
 | Trend | `report trend` | Per configuration and pair configuration: latest status of each tracked metric, every warning and rejection, events, Levey-Jennings charts, fading-slide warning [REP-03] |
 | Comparison | `report comparison` | All configurations of a period side by side with predicted and bead-predicted widths; pair improvements [CMP-06] |
 | Audit review | `report audit` | Audit entries of a period by action and user; exclusions, events, approvals, imports, backups [QA-06] |

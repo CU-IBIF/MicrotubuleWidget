@@ -24,6 +24,7 @@ from numpy.typing import NDArray
 
 from microtubulewidget.__about__ import __version__
 from microtubulewidget.acquisition import (
+    LIGHT_SETTINGS,
     ChannelRoleError,
     ChannelRoles,
     ProcessingState,
@@ -49,6 +50,7 @@ from microtubulewidget.compare.statistics import DEFAULT_MAX_SIGNAL_DROP
 from microtubulewidget.compat import IncompatiblePSFWidgetError, require_compatible_psfwidget
 from microtubulewidget.expectations import Expectations, evaluate
 from microtubulewidget.export import write_outputs, write_pair_outputs
+from microtubulewidget.light import with_light
 from microtubulewidget.profiles import (
     MicrotubuleProfile,
     MicrotubuleProfileError,
@@ -568,7 +570,9 @@ def open_field(args: argparse.Namespace) -> OpenedField:
     )
     stack = stack.with_metadata(apply_role_emission(stack.metadata, roles, profile))
     stack = _with_sample(stack, profile)
+    stack, unread = with_light(stack)
     state, warnings = processing_state(stack.metadata, profile, args.processing)
+    warnings = [*warnings, *unread]
     return OpenedField(stack, profile, instrument, roles, state, warnings)
 
 
@@ -616,6 +620,10 @@ def _run_info(args: argparse.Namespace) -> int:
             f"emission {_format_item(channel['emission_nm'])}, "
             f"pinhole {_format_item(channel['pinhole_airy'])}{tag}"
         )
+        for key, (label, unit) in LIGHT_SETTINGS.items():
+            if channel[key] is not None or key in ("exposure_ms", "laser_power"):
+                name = f"{label.lower()}{f' ({unit})' if unit else ''}"
+                print(f"    {name}: {_format_item(channel[key])}")
     state = opened.processing
     print(f"  processing: {state.id} ({state.source}): {state.description}")
     for warning in opened.warnings:

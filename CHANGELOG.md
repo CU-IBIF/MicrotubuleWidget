@@ -3,6 +3,14 @@
 ## Unreleased
 
 ### Added
+- Exposure and laser power (IMP-12): the exposure, pixel dwell time,
+  accumulation, detector gain, and laser power of the tubulin channel are
+  stored with every result and shown by `mtwidget info`, in the field and pair
+  reports, in `_field.csv`, `_run.json`, the workbook, and `track export` (new
+  columns at the end). Laser power is read from ND2, LIF, CZI, and OME-TIFF
+  files where they state it for the channel, else left blank. The results
+  database stays at version 1: nothing is migrated, and results recorded
+  before are blank.
 - Segmentation test before analysis (SEG-15): a *Segmentation* tab in the
   analysis widget (tabs are now 1–4 above and 5–7 below) previews the filament
   mask and candidate segments of the current settings, and compares six line

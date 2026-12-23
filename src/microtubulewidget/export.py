@@ -25,13 +25,14 @@ from __future__ import annotations
 import csv
 import json
 import math
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
 from microtubulewidget.__about__ import __version__
+from microtubulewidget.acquisition import LIGHT_SETTINGS, light_values
 from microtubulewidget.analysis import FieldResult
 from microtubulewidget.compare.pair import PairResult
 from microtubulewidget.expectations import Expectations, profile_rows
@@ -107,6 +108,7 @@ FIELD_COLUMNS = (
     "bead_predicted_nm",
     "ratio_bead",
     "spec_status",
+    *LIGHT_SETTINGS,
 )
 PROFILE_COLUMNS = ("quantity", "source", "position_um", "value")
 
@@ -232,14 +234,18 @@ def _summary_row(
 
 
 def field_rows(
-    result: FieldResult, expectations: Expectations | None = None
+    result: FieldResult,
+    expectations: Expectations | None = None,
+    inputs: Mapping[str, Any] | None = None,
 ) -> list[tuple[Any, ...]]:
     """Return the rows of the field table (lateral, axial).
 
     ``expected_nm`` is the width that set the analysis scales;
     ``predicted_nm`` the theoretical prediction (THE-01) and
     ``bead_predicted_nm`` the bead-based one (THE-03), with measured /
-    expected ratios (THE-02) and the spec status (THE-04).
+    expected ratios (THE-02) and the spec status (THE-04). The last columns
+    are the measured channel's exposure and laser settings from ``inputs``,
+    empty where they are not known (IMP-12).
     """
     axial, lateral = result.expected_fwhm_um
     e = expectations
@@ -252,16 +258,25 @@ def field_rows(
             predicted = getattr(e.prediction, f"{quantity}_nm") if e.prediction else None
             bead = getattr(e.bead.prediction, f"{quantity}_nm") if e.bead else None
             theory[quantity] = (predicted, ratio, bead, bead_ratio, e.spec_status)
+    light = light_values(inputs or {})
     return [
-        _summary_row(
-            "lateral",
-            result,
-            result.lateral,
-            lateral * 1000.0,
-            result.lateral_corrected_nm,
-            theory["lateral"],
+        (
+            *_summary_row(
+                "lateral",
+                result,
+                result.lateral,
+                lateral * 1000.0,
+                result.lateral_corrected_nm,
+                theory["lateral"],
+            ),
+            *light,
         ),
-        _summary_row("axial", result, result.axial, axial * 1000.0, math.nan, theory["axial"]),
+        (
+            *_summary_row(
+                "axial", result, result.axial, axial * 1000.0, math.nan, theory["axial"]
+            ),
+            *light,
+        ),
     ]
 
 
@@ -415,7 +430,7 @@ def write_outputs(
     written = [
         _write(targets["segments.csv"], SEGMENT_COLUMNS, segment_rows(result)),
         _write(targets["stations.csv"], STATION_COLUMNS, station_rows(result)),
-        _write(targets["field.csv"], FIELD_COLUMNS, field_rows(result, expectations)),
+        _write(targets["field.csv"], FIELD_COLUMNS, field_rows(result, expectations, inputs)),
         _write(
             targets["centrelines.csv"],
             ("segment", "status", "s_um", "y_um", "x_um"),

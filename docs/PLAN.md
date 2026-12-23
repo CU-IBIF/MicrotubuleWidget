@@ -156,6 +156,7 @@ only the integration is re-verified.
 | IMP-09 | The system shall use **microtubule profiles** (TOML) that reference a PSFWidget instrument profile for instrument, objectives, channels, and optics, and add the sample (slide product, lot, mountant RI), channel roles, processing defaults, segmentation and measurement settings, modality pairs, spec limits, and tracking settings. | M | UN-06, UN-10 |
 | IMP-10 | The napari plugin shall provide a reader so supported files open by drag and drop and *File → Open* into the analysis widget [PSF IMP-11]. | M | UN-06 |
 | IMP-11 | The system shall handle stacks larger than memory by reading one channel at a time and, where needed, analysing in tiles with overlap. | S | UN-09 |
+| IMP-12 | The system shall read each channel's **exposure** (or pixel dwell time and accumulation) and **laser power** from the metadata where the file states them for that channel, store them with their origin with every result, and show them in the field and pair reports and the exports. A value the file does not state, or states ambiguously, shall be left blank, not guessed. | M | UN-04, UN-05 |
 
 ### 3.2 Segmentation and selection (SEG)
 

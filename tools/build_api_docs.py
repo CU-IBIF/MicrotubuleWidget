@@ -29,6 +29,7 @@ PUBLIC_MODULES: tuple[str, ...] = (
     "microtubulewidget.api",
     "microtubulewidget.compat",
     "microtubulewidget.acquisition",
+    "microtubulewidget.light",
     "microtubulewidget.profiles",
     "microtubulewidget.settings",
     "microtubulewidget.analysis",

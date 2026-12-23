@@ -257,7 +257,7 @@ def field_sheets(done: Analysed) -> list[tuple[str, Sequence[str], list[Sequence
     """Sheets of a field's workbook: field, segments, stations, profiles, inputs."""
     result = done.result
     return [
-        ("Field", FIELD_COLUMNS, list(field_rows(result, done.expectations))),
+        ("Field", FIELD_COLUMNS, list(field_rows(result, done.expectations, done.inputs))),
         ("Segments", SEGMENT_COLUMNS, list(segment_rows(result))),
         ("Stations", STATION_COLUMNS, list(station_rows(result))),
         (
