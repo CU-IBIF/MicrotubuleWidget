@@ -30,6 +30,7 @@ from typing import Any
 
 from psfwidget.tracking.store import Configuration, Event, SessionPoint
 
+from microtubulewidget.acquisition import LIGHT_SETTINGS, light_values
 from microtubulewidget.tracking import schema
 from microtubulewidget.tracking.metrics import MetricValue
 
@@ -58,6 +59,10 @@ def user_name(user: str | None = None) -> str:
 
 def _dumps(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
+
+
+def _text(value: Any) -> str:
+    return "" if value is None else str(value)
 
 
 def _time(text: str) -> datetime:
@@ -921,6 +926,7 @@ class ResultsStore:
             "n",
             "excluded",
             "exclusion_reason",
+            *LIGHT_SETTINGS,
         )
         count = 0
         with Path(path).open("w", newline="", encoding="utf-8") as handle:
@@ -929,6 +935,7 @@ class ResultsStore:
             for s in self._rows("SELECT * FROM sessions ORDER BY acquired_utc, id"):
                 c = self._configuration(s)
                 reason = excluded["session"].get(s["id"])
+                light = light_values(json.loads(s["inputs_json"]))
                 for metric, v in sorted(self.session_metrics(s["id"]).items()):
                     writer.writerow(
                         [
@@ -948,6 +955,7 @@ class ResultsStore:
                             v.n,
                             reason is not None,
                             reason or "",
+                            *light,
                         ]
                     )
                     count += 1
@@ -956,6 +964,14 @@ class ResultsStore:
                 e = self.session(p["enhanced_session_id"])
                 pc = PairConfiguration(self._configuration(r), self._configuration(e))
                 reason = excluded["pair"].get(p["id"])
+                sides = zip(
+                    *(light_values(json.loads(side["inputs_json"])) for side in (r, e)),
+                    strict=True,
+                )
+                light = tuple(
+                    None if a is None and b is None else f"{_text(a)} | {_text(b)}"
+                    for a, b in sides
+                )
                 for metric, v in sorted(self.pair_metric_values(p["id"]).items()):
                     writer.writerow(
                         [
@@ -975,6 +991,7 @@ class ResultsStore:
                             v.n,
                             reason is not None,
                             reason or "",
+                            *light,
                         ]
                     )
                     count += 1

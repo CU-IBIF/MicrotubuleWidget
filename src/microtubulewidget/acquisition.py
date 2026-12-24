@@ -371,6 +371,36 @@ def saturation_note(state: ProcessingState, raw_linked: bool) -> str | None:
     return None
 
 
+LIGHT_SETTINGS: dict[str, tuple[str, str]] = {
+    "exposure_ms": ("Exposure", "ms"),
+    "dwell_us": ("Pixel dwell time", "µs"),
+    "accumulation": ("Accumulation", ""),
+    "detector_gain": ("Detector gain", ""),
+    "laser_power": ("Laser power", ""),
+}
+"""Settings that change the signal without the instrument changing (IMP-12): label and unit.
+
+The names are PSFWidget's. Gain and laser power are in the instrument's own units."""
+
+
+def light_settings(inputs: Mapping[str, Any]) -> dict[str, Mapping[str, Any] | None]:
+    """Return the measured channel's :data:`LIGHT_SETTINGS` from a run or session's inputs.
+
+    A setting that is not known is ``None``, as are all of them in results made
+    before they were recorded.
+    """
+    channels = (inputs.get("metadata") or {}).get("channels") or []
+    channel: Mapping[str, Any] = next(
+        (c for c in channels if c.get("index") == inputs.get("channel")), {}
+    )
+    return {key: channel.get(key) for key in LIGHT_SETTINGS}
+
+
+def light_values(inputs: Mapping[str, Any]) -> tuple[Any, ...]:
+    """Return the values of :func:`light_settings`, ``None`` where not known."""
+    return tuple(None if v is None else v["value"] for v in light_settings(inputs).values())
+
+
 def metadata_summary(metadata: AcquisitionMetadata) -> Mapping[str, Any]:
     """Values and sources of the metadata the analysis uses (IMP-04, IMP-06)."""
 
@@ -399,6 +429,7 @@ def metadata_summary(metadata: AcquisitionMetadata) -> Mapping[str, Any]:
                 "excitation_nm": item(c.excitation_nm),
                 "emission_nm": item(c.emission_nm),
                 "pinhole_airy": item(c.pinhole_airy),
+                **{key: item(getattr(c, key)) for key in LIGHT_SETTINGS},
             }
             for c in metadata.channels
         ],
@@ -406,6 +437,7 @@ def metadata_summary(metadata: AcquisitionMetadata) -> Mapping[str, Any]:
 
 
 __all__ = [
+    "LIGHT_SETTINGS",
     "TUBULIN_BAND_NM",
     "ChannelRoleError",
     "ChannelRoles",
@@ -414,6 +446,8 @@ __all__ = [
     "analysis_problems",
     "apply_role_emission",
     "assign_roles",
+    "light_settings",
+    "light_values",
     "metadata_summary",
     "processing_state",
     "raw_saturated_voxels",

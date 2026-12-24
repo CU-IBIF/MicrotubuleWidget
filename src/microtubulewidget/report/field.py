@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 from psfwidget.report import document as doc
 
+from microtubulewidget.acquisition import LIGHT_SETTINGS, light_settings
 from microtubulewidget.analysis import ACCEPTED, EVALUATED
 from microtubulewidget.expectations import FAIL, profile_rows
 from microtubulewidget.export import software_versions
@@ -66,10 +67,40 @@ def metadata_table(metadata: Mapping[str, Any]) -> doc.Table:
             continue
         rows.append((key.replace("_", " "), *_sourced(value)))
     for channel in metadata.get("channels") or []:
-        for key in ("excitation_nm", "emission_nm", "pinhole_airy"):
+        for key in ("excitation_nm", "emission_nm", "pinhole_airy", *LIGHT_SETTINGS):
             if channel.get(key) is not None:
                 rows.append((f"channel {channel['index']} {key}", *_sourced(channel[key])))
     return doc.Table(("Item", "Value", "Origin"), tuple(rows), caption="Acquisition metadata.")
+
+
+def light_table(images: Mapping[str, Mapping[str, Any]]) -> doc.Table:
+    """Exposure and laser settings of the measured channel of each image (IMP-12).
+
+    ``images`` maps an image's heading to its inputs. Exposure and laser power
+    are always listed; the other settings where an image has them.
+    """
+    settings = {name: light_settings(inputs) for name, inputs in images.items()}
+    rows = []
+    for key, (label, unit) in LIGHT_SETTINGS.items():
+        items = [s[key] for s in settings.values()]
+        if key not in ("exposure_ms", "laser_power") and not any(items):
+            continue
+        cells: list[str] = []
+        for item in items:
+            value, origin = ("not recorded", "–") if item is None else _sourced(item)
+            cells += [f"{value} {unit}".strip() if item is not None else value, origin]
+        rows.append((label, *cells))
+    header = ["Setting"]
+    for name in settings:
+        header += [name, "Origin"]
+    return doc.Table(
+        tuple(header),
+        tuple(rows),
+        caption=(
+            "Light settings of the tubulin channel. Signal levels compare only at the same "
+            "settings; laser power is the instrument's setting, not power at the sample (IMP-12)."
+        ),
+    )
 
 
 def field_status(done: Analysed, tracking: str = "none") -> doc.Status:
@@ -347,6 +378,8 @@ def build_field_report(
         ),
         doc.Heading("Checks"),
         _checks_table(done),
+        doc.Heading("Exposure and laser power"),
+        light_table({"Value": done.inputs}),
         doc.PageBreak(),
         doc.Heading("Segments"),
         _segment_table(done),
@@ -519,6 +552,8 @@ def build_pair_report(
         if s.warning:
             blocks.append(doc.StatusLine(doc.Status.WARNING, s.warning))
     blocks += [
+        doc.Heading("Exposure and laser power"),
+        light_table({"Reference": reference.inputs, "Enhanced": enhanced.inputs}),
         doc.Heading("Theory"),
         doc.Table(
             (
@@ -605,6 +640,7 @@ __all__ = [
     "build_pair_report",
     "field_status",
     "fmt",
+    "light_table",
     "metadata_table",
     "pair_status",
     "provenance",

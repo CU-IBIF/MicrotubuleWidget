@@ -28,9 +28,8 @@ def _line_field(
     half = 0.5 * np.array(
         [0.0, math.sin(math.radians(direction_deg)), math.cos(math.radians(direction_deg))]
     )
-    filament = syn.straight_filament(
-        tuple(centre - 1.1 * half), tuple(centre + 1.1 * half), 1000.0
-    )
+    (z0, y0, x0), (z1, y1, x1) = (centre - 1.1 * half).tolist(), (centre + 1.1 * half).tolist()
+    filament = syn.straight_filament((z0, y0, x0), (z1, y1, x1), 1000.0)
     return syn.render_signal(shape, FINE, [filament], optics), filament
 
 

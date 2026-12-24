@@ -31,6 +31,7 @@ module and name listed under *Used now* is still there.
 | `psfwidget.automation.schedule` | `parse_schedule`, `Schedule`, `ScheduleError` | Schedules of the automation configuration, in PSFWidget's words (AUT-02) |
 | `psfwidget.analysis` | `saturation_level`, `inferred_saturation` | Detector saturation level of the stack and of a linked raw image (SEG-07, IMP-07), read the same way as for beads |
 | `psfwidget.io` | `read_stack`, `list_series`, `parse_assignments`, `ImageStack.with_metadata`, `AcquisitionMetadata`, `ChannelMetadata`, `Sourced`, `Modality`, `InvalidMetadataError`, `UnsupportedFileError` | Reading files and series (IMP-01, IMP-02), `--set` overrides, metadata with sources (IMP-04, IMP-06), role emission and mountant RI from the microtubule profile, exit codes |
+| `psfwidget.io` | `ImageStack.provenance` (`path`, `series_index`), `ChannelMetadata.exposure_ms`, `.dwell_us`, `.accumulation`, `.detector_gain`, `.laser_power` | Exposure and laser power (IMP-12). `microtubulewidget.light` opens the file again with the format libraries for what PSFWidget does not read (upstream request 4) |
 | `psfwidget.profiles` | `load_profile`, `InstrumentProfile`, `ChannelPreset.matches`, `ProfileError` | The instrument profile a microtubule profile refers to (IMP-09); channel roles by preset (IMP-03) |
 | `psfwidget.napari.session` | `AnalysisSession.metadata_rows`, `MetadataRow` | The GUI's metadata table: PSFWidget's rows (values, origins, required), less the bead values, with only the tubulin channel's optics required (UI-01). The module is Qt-free |
 | `psfwidget.tracking.chart` | `render` | The tracking widget's interactive chart: points and their positions for hover and click (UI-03) |
@@ -72,3 +73,7 @@ the user's database untouched, so `beadlink.snapshot` opens it with SQLite
    `render_pdf` write "Generated … by PSFWidget" in the footer and set the PDF
    author to PSFWidget. MicrotubuleWidget prefixes its name and version to the
    footer meanwhile (REP-06).
+4. Laser power, and exposures that differ between channels, read from the
+   files (PSFWidget's open items D3 and D4). `microtubulewidget.light` reads
+   them meanwhile, into the same `ChannelMetadata` fields; when PSFWidget does,
+   that module can go (IMP-12).
